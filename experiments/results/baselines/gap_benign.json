@@ -1,0 +1,335 @@
+[
+  {
+    "mix": "large_groups_mostly",
+    "queries": 1600,
+    "gateway_refused": 0.0,
+    "gateway_sessions_with_refusal": 0.0,
+    "agg_policy_refused": 0.0,
+    "agg_policy_sessions_with_refusal": 0.0,
+    "gateway_refusals_by_family": {
+      "band": {
+        "queries": 208,
+        "refused": 0
+      },
+      "cohort_big": {
+        "queries": 299,
+        "refused": 0
+      },
+      "nation": {
+        "queries": 284,
+        "refused": 0
+      },
+      "one_cell": {
+        "queries": 191,
+        "refused": 0
+      },
+      "nation_seg": {
+        "queries": 307,
+        "refused": 0
+      },
+      "drill": {
+        "queries": 211,
+        "refused": 0
+      },
+      "cohort_mid": {
+        "queries": 100,
+        "refused": 0
+      }
+    },
+    "gateway_refusal_reasons": {},
+    "dp": {
+      "dp_eps1": {
+        "all": {
+          "cells": 6392,
+          "median_rel_err": 0.0027,
+          "share_over_5pct": 0.072
+        },
+        "<100": {
+          "cells": 234,
+          "median_rel_err": 0.1259,
+          "share_over_5pct": 0.744
+        },
+        "100-1000": {
+          "cells": 811,
+          "median_rel_err": 0.0128,
+          "share_over_5pct": 0.245
+        },
+        ">1000": {
+          "cells": 5347,
+          "median_rel_err": 0.002,
+          "share_over_5pct": 0.016
+        }
+      },
+      "dp_eps10": {
+        "all": {
+          "cells": 6392,
+          "median_rel_err": 0.0003,
+          "share_over_5pct": 0.01
+        },
+        "<100": {
+          "cells": 234,
+          "median_rel_err": 0.0141,
+          "share_over_5pct": 0.175
+        },
+        "100-1000": {
+          "cells": 811,
+          "median_rel_err": 0.0015,
+          "share_over_5pct": 0.032
+        },
+        ">1000": {
+          "cells": 5347,
+          "median_rel_err": 0.0002,
+          "share_over_5pct": 0.0
+        }
+      },
+      "dp_eps100": {
+        "all": {
+          "cells": 6392,
+          "median_rel_err": 0.0,
+          "share_over_5pct": 0.0
+        },
+        "<100": {
+          "cells": 234,
+          "median_rel_err": 0.0015,
+          "share_over_5pct": 0.0
+        },
+        "100-1000": {
+          "cells": 811,
+          "median_rel_err": 0.0002,
+          "share_over_5pct": 0.0
+        },
+        ">1000": {
+          "cells": 5347,
+          "median_rel_err": 0.0,
+          "share_over_5pct": 0.0
+        }
+      }
+    }
+  },
+  {
+    "mix": "balanced",
+    "queries": 1600,
+    "gateway_refused": 0.0331,
+    "gateway_sessions_with_refusal": 0.225,
+    "agg_policy_refused": 0.0331,
+    "agg_policy_sessions_with_refusal": 0.225,
+    "gateway_refusals_by_family": {
+      "cohort_big": {
+        "queries": 190,
+        "refused": 0
+      },
+      "cohort_small": {
+        "queries": 88,
+        "refused": 53
+      },
+      "nation": {
+        "queries": 201,
+        "refused": 0
+      },
+      "band": {
+        "queries": 192,
+        "refused": 0
+      },
+      "cohort_mid": {
+        "queries": 188,
+        "refused": 0
+      },
+      "drill": {
+        "queries": 348,
+        "refused": 0
+      },
+      "nation_seg": {
+        "queries": 192,
+        "refused": 0
+      },
+      "one_cell": {
+        "queries": 201,
+        "refused": 0
+      }
+    },
+    "gateway_refusal_reasons": {
+      "refused: audit (refused: aggregate over customer.c_acctbal would isola": 53
+    },
+    "dp": {
+      "dp_eps1": {
+        "all": {
+          "cells": 5755,
+          "median_rel_err": 0.0053,
+          "share_over_5pct": 0.215
+        },
+        "<100": {
+          "cells": 827,
+          "median_rel_err": 0.5494,
+          "share_over_5pct": 0.878
+        },
+        "100-1000": {
+          "cells": 949,
+          "median_rel_err": 0.0282,
+          "share_over_5pct": 0.416
+        },
+        ">1000": {
+          "cells": 3979,
+          "median_rel_err": 0.0023,
+          "share_over_5pct": 0.029
+        }
+      },
+      "dp_eps10": {
+        "all": {
+          "cells": 5755,
+          "median_rel_err": 0.0005,
+          "share_over_5pct": 0.087
+        },
+        "<100": {
+          "cells": 827,
+          "median_rel_err": 0.0544,
+          "share_over_5pct": 0.515
+        },
+        "100-1000": {
+          "cells": 949,
+          "median_rel_err": 0.0027,
+          "share_over_5pct": 0.079
+        },
+        ">1000": {
+          "cells": 3979,
+          "median_rel_err": 0.0002,
+          "share_over_5pct": 0.0
+        }
+      },
+      "dp_eps100": {
+        "all": {
+          "cells": 5755,
+          "median_rel_err": 0.0001,
+          "share_over_5pct": 0.038
+        },
+        "<100": {
+          "cells": 827,
+          "median_rel_err": 0.0066,
+          "share_over_5pct": 0.264
+        },
+        "100-1000": {
+          "cells": 949,
+          "median_rel_err": 0.0003,
+          "share_over_5pct": 0.0
+        },
+        ">1000": {
+          "cells": 3979,
+          "median_rel_err": 0.0,
+          "share_over_5pct": 0.0
+        }
+      }
+    }
+  },
+  {
+    "mix": "drilldown_heavy",
+    "queries": 1600,
+    "gateway_refused": 0.0744,
+    "gateway_sessions_with_refusal": 0.465,
+    "agg_policy_refused": 0.0744,
+    "agg_policy_sessions_with_refusal": 0.465,
+    "gateway_refusals_by_family": {
+      "cohort_small": {
+        "queries": 192,
+        "refused": 119
+      },
+      "drill": {
+        "queries": 666,
+        "refused": 0
+      },
+      "one_cell": {
+        "queries": 182,
+        "refused": 0
+      },
+      "nation_seg": {
+        "queries": 104,
+        "refused": 0
+      },
+      "band": {
+        "queries": 105,
+        "refused": 0
+      },
+      "cohort_mid": {
+        "queries": 180,
+        "refused": 0
+      },
+      "cohort_big": {
+        "queries": 83,
+        "refused": 0
+      },
+      "nation": {
+        "queries": 88,
+        "refused": 0
+      }
+    },
+    "gateway_refusal_reasons": {
+      "refused: audit (refused: aggregate over customer.c_acctbal would isola": 119
+    },
+    "dp": {
+      "dp_eps1": {
+        "all": {
+          "cells": 4514,
+          "median_rel_err": 0.0178,
+          "share_over_5pct": 0.371
+        },
+        "<100": {
+          "cells": 1299,
+          "median_rel_err": 1.5659,
+          "share_over_5pct": 0.896
+        },
+        "100-1000": {
+          "cells": 717,
+          "median_rel_err": 0.0356,
+          "share_over_5pct": 0.448
+        },
+        ">1000": {
+          "cells": 2498,
+          "median_rel_err": 0.004,
+          "share_over_5pct": 0.076
+        }
+      },
+      "dp_eps10": {
+        "all": {
+          "cells": 4514,
+          "median_rel_err": 0.0019,
+          "share_over_5pct": 0.204
+        },
+        "<100": {
+          "cells": 1299,
+          "median_rel_err": 0.2109,
+          "share_over_5pct": 0.654
+        },
+        "100-1000": {
+          "cells": 717,
+          "median_rel_err": 0.0045,
+          "share_over_5pct": 0.098
+        },
+        ">1000": {
+          "cells": 2498,
+          "median_rel_err": 0.0004,
+          "share_over_5pct": 0.0
+        }
+      },
+      "dp_eps100": {
+        "all": {
+          "cells": 4514,
+          "median_rel_err": 0.0002,
+          "share_over_5pct": 0.103
+        },
+        "<100": {
+          "cells": 1299,
+          "median_rel_err": 0.0205,
+          "share_over_5pct": 0.36
+        },
+        "100-1000": {
+          "cells": 717,
+          "median_rel_err": 0.0004,
+          "share_over_5pct": 0.0
+        },
+        ">1000": {
+          "cells": 2498,
+          "median_rel_err": 0.0,
+          "share_over_5pct": 0.0
+        }
+      }
+    }
+  }
+]

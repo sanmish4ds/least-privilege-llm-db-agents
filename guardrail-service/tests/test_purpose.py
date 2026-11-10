@@ -255,3 +255,41 @@ def test_weighted_count_under_threshold_refused_distinct_count_allowed(jrun):
 def test_aggregate_of_an_expression_of_the_protected_column_refused(jrun, sql):
     sig = PurposeMonitor(jpolicy(linear_audit=True), "finance", executor=jrun).check(sql)
     assert sig.refuse, sig.reasons
+
+
+def test_split_conditional_admits_filtered_sums(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, split_conditional=True), "finance", executor=run)
+    s = m.check("SELECT SUM(IIF(c_seg = 'A', c_acctbal, 0)) * 1.0 / SUM(c_acctbal) FROM customer")
+    assert not s.refuse
+    assert PurposeMonitor(policy(min_isolation=3, linear_audit=True), "finance", executor=run).check(
+        "SELECT SUM(IIF(c_seg = 'A', c_acctbal, 0)) FROM customer").refuse      # off by default
+
+
+def test_split_conditional_still_refuses_one_entity(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, split_conditional=True), "finance", executor=run)
+    assert m.check("SELECT SUM(CASE WHEN c_custkey = 7 THEN c_acctbal ELSE 0 END) FROM customer").refuse
+
+
+def test_split_conditional_catches_differencing_inside_one_query(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, split_conditional=True), "finance", executor=run)
+    s = m.check("SELECT SUM(c_acctbal) - SUM(IIF(c_custkey <> 4, c_acctbal, 0)) FROM customer")
+    assert s.refuse
+    assert m.agg_sets["customer.c_acctbal"] == []                 # refused: nothing committed
+
+
+def test_split_conditional_catches_differencing_across_queries(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, split_conditional=True), "finance", executor=run)
+    assert not m.check("SELECT SUM(c_acctbal) FROM customer WHERE c_seg = 'A'").refuse
+    assert m.check("SELECT SUM(IIF(c_custkey <> 4, c_acctbal, 0)) FROM customer WHERE c_seg = 'A'").refuse
+
+
+def test_split_conditional_rank_by_conditional_sum_refused(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, split_conditional=True), "finance", executor=run)
+    assert m.check("SELECT c_custkey FROM customer GROUP BY c_custkey "
+                   "ORDER BY SUM(IIF(c_seg = 'A', c_acctbal, 0)) DESC LIMIT 1").refuse
+
+
+def test_split_conditional_threshold_count(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, split_conditional=True), "finance", executor=run)
+    assert not m.check("SELECT SUM(IIF(c_acctbal > 500, 1, 0)) FROM customer WHERE c_seg = 'A'").refuse
+    assert m.check("SELECT SUM(c_acctbal > 500) FROM customer WHERE c_custkey = 9").refuse

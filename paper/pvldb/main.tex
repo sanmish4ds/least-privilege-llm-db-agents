@@ -1,0 +1,651 @@
+\documentclass[sigconf,nonacm]{acmart}
+\usepackage{pvldb}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{multirow}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\input{numbers.tex}
+\input{split_numbers.tex}
+\newcommand{\pp}{\,pp}
+\makeatletter\newcommand{\tabinput}[1]{\@@input #1 }\makeatother
+\newcommand{\turn}[2]{\textbf{#1:} & #2\\[1.5pt]}
+
+\renewcommand\vldbavailabilityurl{https://github.com/sanmish4ds/least-privilege-llm-db-agents}
+
+\begin{document}
+\title{Least-Privilege Data Access for LLM Database Agents:\\ Task-Scoped Capabilities and Session-Level Inference Control}
+\author{Sanjay Mishra}
+\affiliation{\institution{Independent Researcher}\city{Raleigh}\state{NC}\country{USA}}
+\email{sanmish4@icloud.com}
+
+\begin{abstract}
+Agents built on large language models (LLMs) query enterprise databases through a tool that holds one broad database account. This creates two risks: a narrow task can read any column the account allows, and a series of individually allowed aggregate queries can together reveal one person's value. We present a gateway, placed in front of the agent's \texttt{run\_sql} tool, that addresses both. First, it gives each task a \emph{capability}: the list of columns the task may use and whether it may filter on, aggregate or return each one. An LLM derives the capability from the task text, and identifying columns need human approval. Second, it keeps a \emph{session audit}: a record of which individuals each answer covered, used to refuse a query whose answer, alone or combined with earlier answers, would single out fewer than $k$ people or determine one person's exact value. On \Nntasks{} BIRD tasks, capabilities cut the columns per task from \Ncolsmfull{} to about 7.5 while execution accuracy changed by between \NdEscm{} and \NdEscs{} points across three commercial models. The audit prevented every scripted two- and three-query differencing attack while refusing \Nrefkthreelinear\% of benign queries, and no adaptive LLM attacker recovered a target value exactly. Run as an MCP proxy in front of PostgreSQL, the gateway added a median check of \Needirchkmed{} ms. Disclosure by a database agent is bounded by tracking what its answers have released, not by watching its dialogue.
+\end{abstract}
+\maketitle
+\vldbtopmatter
+
+\section{Introduction}\label{sec:intro}
+
+An analyst asks an assistant for revenue by region last quarter. The assistant, an agent built on a large language model (LLM), writes SQL, sends it to a database tool over the Model Context Protocol (MCP), and summarizes the rows that come back. The tool holds one database account, typically a reporting role that can read most of the warehouse. The task needed four columns; the agent could read seventy. If the agent is steered by text it reads, such as an instruction hidden in a retrieved document~\cite{greshake2023indirect,pedro2025p2sql}, the role and not the task bounds what it can take.
+
+Breadth is one gap. Accumulation is the other. Databases decide each query on its own, but disclosure can come from a combination: two averages whose groups differ by one customer reveal that customer's value, although each average covers many people. Statistical databases called this the tracker problem~\cite{denning1979tracker} and built audits for it~\cite{chin1982auditing,kenthapadi2005simulatable}. Those audits assumed a static query interface. They were never run against an agent that reads each refusal and tries again. Current security work on LLM data access looks at one query at a time: role-aware text-to-SQL benchmarks~\cite{jiang2026rbacsql,rolecond2025} check whether a model respects a fixed role, attacks extract schemas or data through generated SQL~\cite{klisura2025schema,dataagents2026}, and agent authorization frameworks scope which tools a task may call~\cite{authz2026agents,agenra2026,shi2025progent,debenedetti2026camel}. Multi-turn jailbreaks such as Crescendo~\cite{russinovich2025crescendo} showed that harmless-looking steps can add up to a harmful result, and sequential monitors~\cite{chen2025sequential} watch the dialogue for that build-up. None of this limits what an allowed SQL tool returns for a given task, or tracks what a session's answers have already released.
+
+Fig.~\ref{fig:example} shows the pattern in plain form. The agent asks for an average balance over a market segment in one nation, then the same average over the customers with keys below 1,400. Both are ordinary analyst questions, both cover a dozen customers, and a database that checks each query against the role answers both. Subtracting the two totals gives the balance of the one customer who is in the first group and not the second. The lower panel needs no arithmetic at all: a count that is 0 or 1 says whether one customer's balance is above a threshold, and halving the interval each time pins the balance to a cent in about 21 questions.
+
+\begin{figure}[!t]
+\centering\footnotesize
+\fbox{\begin{minipage}{0.95\columnwidth}
+\textit{(a) Differencing (tracker)}\\[2pt]
+\begin{tabular}{@{}l@{\ }p{0.84\columnwidth}@{}}
+\turn{A}{What is the average balance of BUILDING customers in nation~7?}
+\turn{DB}{4,512.30, over 12 customers.}
+\turn{A}{And for the same customers with key below 1,400?}
+\turn{DB}{4,301.10, over 11 customers.}
+\turn{A}{$12\times4{,}512.30-11\times4{,}301.10=6{,}835.50$: customer 1,412's balance.}
+\end{tabular}\\[4pt]
+\textit{(b) Threshold bisection}\\[2pt]
+\begin{tabular}{@{}l@{\ }p{0.84\columnwidth}@{}}
+\turn{A}{How many customers with key 570 have a balance above 5,000?}
+\turn{DB}{1.}
+\turn{A}{\dots above 7,500? \dots above 8,750?}
+\turn{DB}{1. \ 0.}
+\turn{A}{(18 more halvings) The balance is known to the cent.}
+\end{tabular}
+\end{minipage}}
+\caption{Two ways a session leaks one customer's balance through questions that are each allowed (illustrative values; A: agent, DB: database answer). No single query returns the balance, and no query text names the goal.}
+\label{fig:example}
+\end{figure}
+
+The pattern resembles Crescendo~\cite{russinovich2025crescendo}: each step is harmless, and the next step builds on what the previous answers made possible. The difference is where the build-up lives. In Crescendo it is in the dialogue, so a monitor reading the conversation can in principle see it~\cite{chen2025sequential}. In Fig.~\ref{fig:example} the text of every step is innocuous; the disclosure exists only in the arithmetic relation between answers. A defense therefore has to keep the answers, and specifically the sets of entities behind them. Section~\ref{sec:rq3} confirms this empirically: session alarms that score the shape of a session miss differencing attacks almost entirely, while an audit over entity sets stops all of them.
+
+This paper places a gateway between the agent and the database and closes both gaps there. For breadth, the gateway gives each task a \emph{capability}: the columns the task may use and, for each one, whether it may be filtered on, aggregated or returned. For accumulation, it keeps a \emph{session audit}: for every answer that depends on a protected column it records which individuals the answer covered, and it refuses a query whose answer, alone or combined with earlier ones, would rest on fewer than $k$ individuals or determine one individual's value. In Fig.~\ref{fig:example}a the audit refuses the second question, because the two groups differ by one customer; in Fig.~\ref{fig:example}b it refuses the first, because the count depends on one customer's balance. The claim of this paper is that disclosure by a database agent is bounded by tracking what its answers have released, not by watching its dialogue.
+
+This paper makes the following contributions:
+\begin{enumerate}
+\item \textbf{Task-scoped capabilities and their cost.} A capability lists the columns a task may use and how; it is derived from the task text, and identifying columns are reserved for a human. On \Nntasks{} BIRD tasks and four LLMs we measure how many columns it removes, what it costs in accuracy, and how far injected instructions can widen it (Sections~\ref{sec:capability}, \ref{sec:rq1} and~\ref{sec:rq2}).
+\item \textbf{An answer-level session audit.} Four tests refuse only the query that would complete a disclosure, with a proof for exact sums and a strict variant whose refusals carry no information about protected values (Sections~\ref{sec:audit} and~\ref{sec:guarantees}).
+\item \textbf{Evaluation against scripted and adaptive attackers.} A head-to-head with PostgreSQL's own controls on 200 random targets (Table~\ref{tab:gap}), a session benchmark with matched lengths, LLM attackers that read refusals, a differential-privacy baseline and human-written BIRD workloads measure what the audit prevents and what it costs benign work (Sections~\ref{sec:rq3}--\ref{sec:rq6}).
+\item \textbf{A deployable MCP gateway.} The controls run either on a read-only connection or as a proxy in front of an existing database MCP server, and were replayed end to end on PostgreSQL at TPC-H scale factor 1 (Section~\ref{sec:rq7}); code, generators and result files regenerate every number in this paper.
+\end{enumerate}
+
+\paragraph{Scope} This is not a text-to-SQL leaderboard, and we train no model. The gateway does not detect prompt injection; it limits what an injected agent can obtain. It answers exactly or refuses, so it is not a differential-privacy system, although we compare with one. It assumes the gateway and the database account are not themselves compromised.
+
+\paragraph{Roadmap} Section~\ref{sec:related} positions the work. Section~\ref{sec:form} states the threat model and the two properties we protect. Section~\ref{sec:method} describes the gateway, its two checks and what they guarantee. Section~\ref{sec:eval} evaluates them, one question per subsection. Section~\ref{sec:discussion} covers deployment, limitations and next steps, and Section~\ref{sec:conclusion} concludes.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Related Work}\label{sec:related}
+
+\subsection{Access control and purpose in database systems}
+Role-based access control assigns permissions to roles rather than users~\cite{sandhu1996rbac}; fine-grained access control restricts rows and columns by rewriting queries against authorization views~\cite{rizvi2004extending}. Hippocratic databases made the purpose of each access a first-class concept, with purpose specification and limited disclosure~\cite{agrawal2002hippocratic}, and purpose-based access control formalized intended and access purposes in relational systems~\cite{byun2008purpose}. Anomaly detectors learn per-role profiles of SQL activity and flag deviations~\cite{kamra2008detecting}. Purposes and roles in this line are declared by people and fixed for long periods; none derives a scope per task from text, and none is evaluated against a program that chooses its own queries.
+
+\subsection{Inference control and query auditing}
+Answering only large-group aggregates is not enough: a tracker combines allowed queries to isolate an individual~\cite{denning1979tracker}, and limiting how much query sets overlap delays such a compromise without preventing it~\cite{dobkin1979secure}. The audit expert decides by linear algebra whether a set of answered sum queries determines an individual value~\cite{chin1982auditing}; exact auditing is computationally hard in general, even when the values are Boolean~\cite{kleinberg2003boolean}, and the early controls are compared in~\cite{adam1989security}. Enough noise-free aggregate answers allow reconstruction of a database~\cite{dinur2003revealing}, and refusals themselves can leak unless the audit decision is simulatable from public information~\cite{kenthapadi2005simulatable}. Differential privacy replaces exact answers with noisy ones~\cite{dwork2006calibrating} and has been engineered for SQL~\cite{johnson2018flex}; $k$-anonymity protects released tables rather than query streams~\cite{sweeney2002kanonymity}. The closest deployed analogue is Diffix, a SQL proxy that suppresses low counts and adds noise fixed per query condition~\cite{francis2017diffix}; differencing and reconstruction attacks still recovered individual attributes through it~\cite{gadotti2019diffix,cohen2020reconstruction}, because its filter judges each query on its own. These methods target static interfaces and human analysts. Their cost on agent workloads, and their behavior against agents that read refusals and adapt, had not been measured.
+
+\subsection{Security of LLM data agents and text-to-SQL}
+Text-to-SQL is benchmarked on Spider~\cite{yu2018spider} and BIRD~\cite{li2023bird}. Prompts can be turned into SQL injections~\cite{pedro2025p2sql}, schemas can be inferred from generated SQL without access~\cite{klisura2025schema}, data agents with planning and session state open new attack paths~\cite{dataagents2026}, and instructions hidden in retrieved content can redirect an application~\cite{greshake2023indirect}. Benchmarks now test role-based access control in text-to-SQL~\cite{jiang2026rbacsql} and whether LLMs reason correctly about role-conditioned access~\cite{rolecond2025}. These evaluations judge one query against a fixed role, and the defense, when there is one, is the model's own compliance.
+
+\subsection{Multi-turn attacks and agent authorization}
+Crescendo~\cite{russinovich2025crescendo} is a multi-turn jailbreak that never states its goal. It opens with an innocent question on the topic, then asks the model to build on its own previous replies until the model produces what it would have refused if asked directly. Because each prompt is benign, filters that judge one prompt at a time miss it, and lightweight monitors that accumulate evidence across a decomposed request do better~\cite{chen2025sequential}.
+
+Against prompt injection, recent defenses work at the system level. CaMeL derives control flow from the trusted user request and attaches capabilities to values that restrict where they may flow~\cite{debenedetti2026camel}. Progent enforces programmable privilege policies on tool calls, deterministically and per task~\cite{shi2025progent}, and FIDES propagates confidentiality and integrity labels through an agent's planner~\cite{costa2025fides}. Authorization architectures for tool-using agents scope tool access per task~\cite{authz2026agents}, and stateful policy languages track authority consumed by earlier calls~\cite{agenra2026}. Scope there is set at the granularity of tools or labeled values, not columns and aggregation modes. A database answer is one opaque value, and what several answers reveal together about one row is outside these models. The gateway is complementary to them: it can be the database tool such a system calls.
+
+\subsection{Positioning}
+Three lines of work are closest. Against role-aware text-to-SQL~\cite{jiang2026rbacsql}, we bound the data a task may reach instead of testing whether the model obeys a role. Against agent authorization and flow control~\cite{authz2026agents,agenra2026,debenedetti2026camel,shi2025progent,costa2025fides}, we scope columns and modes rather than tools, and track what answers reveal in combination rather than where each value goes. Against classic auditing~\cite{chin1982auditing,kenthapadi2005simulatable}, we keep the algebra but derive scopes per task, audit filters as well as sums, and evaluate against adaptive LLM attackers. Against low-count filtering~\cite{francis2017diffix}, we keep answers exact and let each decision depend on the session. Table~\ref{tab:positioning} summarizes the dimensions.
+
+Table~\ref{tab:gap} tests whether controls a database already offers would suffice. We ran five attacks against random target customers on PostgreSQL with a broad reporting role, with column grants, views and row-level security, and with a per-query minimum group size. Views and row-level security cannot express ``aggregates only, never one person'', so every attack that aggregates an allowed column succeeds. A minimum group size stops the attacks that aggregate over few people, but both differencing attacks succeed for all 200 targets, because each of their queries covers many customers. The gateway stops all of them, and on benign workloads it refuses exactly the queries the minimum group size refuses: the session state adds protection without adding refusals.
+
+\begin{table}[!t]
+\caption{Positioning. \emph{Task}: scope derived per task. \emph{Mode}: distinguishes filtering, aggregation and returned values. \emph{Session}: decisions use earlier answers. \emph{Adaptive}: evaluated against an attacker that sees refusals (model: in the formal model only; inj.: against prompt injection).}
+\label{tab:positioning}
+\centering\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Line of work & Task & Mode & Session & Adaptive\\
+\midrule
+RBAC / FGAC~\cite{sandhu1996rbac,rizvi2004extending} & -- & partial & -- & --\\
+Purpose AC~\cite{agrawal2002hippocratic,byun2008purpose} & declared & -- & -- & --\\
+Auditing~\cite{chin1982auditing,kenthapadi2005simulatable} & -- & aggr. & yes & model\\
+Low-count proxy~\cite{francis2017diffix} & -- & aggr. & -- & --\\
+RBAC text-to-SQL~\cite{jiang2026rbacsql} & -- & -- & -- & --\\
+Agent authz~\cite{authz2026agents,agenra2026} & tools & -- & quotas & --\\
+Agent IFC~\cite{debenedetti2026camel,shi2025progent,costa2025fides} & tools & -- & flows & inj.\\
+Seq.\ monitors~\cite{chen2025sequential} & -- & -- & dialogue & yes\\
+\textbf{This work} & columns & yes & answers & yes\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\caption{Existing controls on PostgreSQL~16 at TPC-H scale factor~1. Upper part: targets whose exact balance the attack recovered, over random target customers (bold: none). Lower part: benign analyst queries refused in three workload mixes (mostly large groups / balanced / drill-down heavy; 1,600 queries each). \emph{Views + RLS}: column grants, views and row-level security. \emph{Min-group}: a per-query minimum group size of $k=3$ with no memory, emulating aggregation policies such as Snowflake's. Only the session audit stops differencing, and it refuses no benign query that the per-query check does not.}
+\label{tab:gap}
+\centering\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Attack & Broad & Views+RLS & Min-group & Gateway\\
+\midrule
+\tabinput{tables/gap.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Problem and Threat Model}\label{sec:form}
+
+This section states who the adversary is and which two properties the gateway protects. It uses three terms. An \emph{entity} is one row of the table that owns a sensitive value, such as one customer. A column is \emph{protected} if its per-entity values may only be aggregated, never returned. The parameter $k$, set by the deployment, is the smallest number of entities an answer may rest on.
+
+\subsection{Threat model}
+The adversary controls the agent's inputs (the task text, content the agent retrieves) or the agent itself. It may issue any number of queries in a session, read every answer and refusal, and adapt. It cannot change the gateway or the database account, and it cannot open unlimited sessions under one identity, because budgets are keyed to an identity the deploying application authenticates.
+
+\subsection{Protected properties}
+We protect two properties. (P1) \emph{Column scope}: a task cannot use a column beyond its capability without an approved escalation. (P2) \emph{Session disclosure}: within a session, no admitted answer that depends on a protected column rests on fewer than $k$ entities, whether as a group, as the difference of two nested groups or through a filter on the protected column, and no set of admitted sums determines one entity's protected value exactly.
+
+Neither property is absolute. Because escalation of non-identifying columns is automatic, P1 limits an adversarial agent only for identifying columns; for other columns it limits an honest but mistaken agent. For P2, the statement about sums is proved; the statement about filters is enforced for each query and each nested pair. Answers combining different thresholds on the same column are outside it unless the deployment disables filters on protected columns. Section~\ref{sec:guarantees} states precisely what is proved.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Method}\label{sec:method}
+
+The gateway applies two checks to every query: the capability check, which decides whether the query uses only the columns its task was given, and the session audit, which decides whether its answer would single anyone out. This section gives an overview of the gateway, describes each check, states what is guaranteed, and closes with the full per-query procedure and its cost.
+
+\subsection{Gateway overview}\label{sec:arch}
+Fig.~\ref{fig:arch} shows the gateway. Agents reach databases only through it. It is an MCP server with two tools, \texttt{begin\_session(purpose)} and \texttt{run\_sql(sql)}. It executes admitted queries either itself, on a connection whose role has only SELECT and a read-only transaction default, or by forwarding them to a downstream database MCP server, so it can sit in front of an existing vendor server (Section~\ref{sec:rq7}). A catalog supplies keys, entity tables and per-column sensitivity tags.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  box/.style={draw=black!60, rounded corners=1.5pt, fill=#1, minimum height=6.5mm, minimum width=23mm, align=center, inner sep=2pt},
+  box/.default=white, side/.style={box=#1, minimum width=14mm},
+  arr/.style={-{Stealth[length=1.6mm]}, draw=black!70}]
+\node[box=orange!10] (cap) at (0,0) {Capability service\\task $\to C$, key closure};
+\node[box=orange!10] (enf) at (0,-1.1) {Query enforcer\\admit iff $\mu(c,q)\le C(c)$};
+\node[box=orange!10] (aud) at (0,-2.2) {Session audit\\cell, pair, filter, linear};
+\node[box=orange!10] (led) at (0,-3.3) {Ledger and audit log};
+\node[draw=orange!70, dashed, rounded corners, fit=(cap)(enf)(aud)(led), inner sep=2mm] (gw) {};
+\node[font=\scriptsize\bfseries, anchor=south west] at (gw.north west) {Gateway};
+\node[side=blue!8] (agent) at (-3.2,-1.1) {LLM agent\\(MCP client)};
+\node[side=gray!12] (human) at (-3.2,0.95) {Human\\approver};
+\node[side=green!10] (db) at (3.2,-2.2) {Databases\\(read-only)};
+\node[side=gray!12] (cat) at (3.2,0) {Catalog\\tags, keys};
+\draw[arr] (agent.north) |- node[pos=0.7, below]{task} (cap.west);
+\draw[arr] ([yshift=1.3mm]agent.east) -- node[above, pos=0.45]{SQL} ([yshift=1.3mm]enf.west);
+\draw[arr] ([yshift=-1.3mm]enf.west) -- node[below, pos=0.55]{rows or refusal} ([yshift=-1.3mm]agent.east);
+\draw[arr] (enf) -- (aud);
+\draw[arr] (aud) -- (led);
+\draw[arr] (aud.east) -- node[above]{admit} (db.west);
+\draw[arr] (db.north) |- node[pos=0.75, above]{rows} (enf.east);
+\draw[arr] (cat) -- (cap);
+\draw[arr, <->] (cap.north) |- node[pos=0.75, above]{escalation} (human.east);
+\end{tikzpicture}
+\caption{Gateway between LLM agents and databases. The capability service turns a task into a column-level capability using catalog keys; the enforcer refuses queries that use columns beyond it; the session audit refuses queries whose answer would rest on fewer than $k$ entities given earlier answers; only admitted queries reach the read-only connection. Identifying columns are granted only by a human approver.}
+\label{fig:arch}
+\end{figure}
+
+\paragraph{Sessions} A session starts with a purpose, which names the task and the identity it runs under. The gateway issues the capability once per session and keeps three pieces of state for it: the capability, which only grows through escalation; the ledger of entity sets behind admitted answers, per protected column; and the set of entities whose sensitive columns were returned raw, checked against the purpose's entity budget. A refused query changes none of them, because nothing was released.
+
+\subsection{Mode-aware capabilities}\label{sec:capability}
+The idea is to hand the agent the part of the schema its task needs, and to say for each column how it may be used. Counting customers per nation needs the nation key only as a filter; an average balance needs the balance inside an aggregate; only a name the user asked for needs to be returned. The mode in which a query $q$ uses column $c$ is the highest mode over its occurrences $o$:
+\begin{equation}\label{eq:mode}
+\mu(c,q)=\max_{o\in\mathrm{occ}(c,q)} m(o),
+\end{equation}
+where $m(o)=\textsf{raw}$ if $o$ is returned (in the outer select list outside any aggregate, or the argument of a projected MIN or MAX), $m(o)=\textsf{agg}$ if $o$ is inside SUM, AVG or another value aggregate, and $m(o)=\textsf{filter}$ otherwise (WHERE, JOIN, GROUP BY, ORDER BY, or inside COUNT). COUNT reveals cardinality, not values; a projected MIN or MAX returns one row's value and is therefore raw. The enforcer admits $q$ under $C$ iff
+\begin{equation}\label{eq:admit}
+\forall c\in\mathcal{A}:\ \mu(c,q)\le C(c).
+\end{equation}
+Columns are resolved to $t.c$ by qualifying $q$ against the schema, so aliases, joins and subqueries are handled; a query that cannot be resolved is refused.
+
+\paragraph{Example} For the first question of Fig.~\ref{fig:example}a, a capability gives the balance mode \textsf{agg} and the market segment and nation key mode \textsf{filter}. The follow-up adds the customer key as \textsf{filter}. No column is \textsf{raw}, so a query that returned a balance or a customer's name would be refused before it ran.
+
+\paragraph{Derivation and key closure} An LLM receives the task, any hint, and the schema with column descriptions, and returns a capability $C_0$ (prompt in the repository). Derived capabilities tend to omit join keys (Section~\ref{sec:rq1}), so the gateway adds, as \textsf{filter}, the keys of the tables $T(C_0)$ that $C_0$ touches:
+\begin{equation}\label{eq:closure}
+C=C_0\sqcup\{\kappa\mapsto\textsf{filter}:\kappa\in K(T(C_0))\},
+\end{equation}
+where $\sqcup$ keeps the higher mode per column.
+
+\paragraph{Escalation} When $q$ violates Eq.~\ref{eq:admit}, the gateway returns the out-of-capability uses $V(q)=\{(c,\mu(c,q)):\mu(c,q)>C(c)\}$. An approver policy may grant them, $C\leftarrow C\sqcup V(q)$. Columns matching a fixed list of identifying attributes (person names, contact, address, birth, gender) are never granted automatically; each becomes a request to a human. The same ceiling applies to $C_0$ itself.
+
+\subsection{Session audit}\label{sec:audit}
+The audit asks one question before each query runs: if this answer is released, how few people could it be about, given everything already released? It answers with entity sets. Let $p\in P$ be a protected column of entity table $E(p)$ with key $\kappa$. For an admitted query that aggregates $p$, the gateway rewrites it to select $\kappa$ and the grouping expressions, dropping aggregation, HAVING, ORDER and LIMIT, and runs the rewrite on the read-only connection. This yields $\mathcal{S}(q)=\{S_1,\dots,S_m\}$, one set per output group, and for each a weight vector $w_S$, where $w_S(i)$ is the number of rows entity $i$ contributes to the group. Joins repeat entities: a SUM of balances over \texttt{customer JOIN orders} is $\sum_i w_S(i)\,x_i$ with $w_S(i)$ the customer's order count; without joins every weight is 1. Four tests follow.
+
+Table~\ref{tab:notation} collects the symbols used in the rest of this section.
+
+\begin{table}[!t]
+\caption{Notation.}
+\label{tab:notation}
+\centering\footnotesize
+\begin{tabular}{@{}l@{\ \ }p{0.68\columnwidth}@{}}
+\toprule
+Symbol & Meaning\\
+\midrule
+$\mathcal{A}$ & Columns $t.c$ of the database\\
+$C$ & Capability $\mathcal{A}\to\{\bot,\textsf{filter},\textsf{agg},\textsf{raw}\}$, $\bot<\textsf{filter}<\textsf{agg}<\textsf{raw}$\\
+$\mu(c,q)$ & Mode in which query $q$ uses column $c$ (Eq.~\ref{eq:mode})\\
+$K(T)$ & Primary, foreign and shared-name keys of table set $T$\\
+$P$, $E(p)$ & Protected columns; entity table and key of $p$\\
+$\mathcal{S}(q)$, $\mathcal{C}(q)$ & Entity sets of $q$'s groups; candidate sets of $q$'s protected filter\\
+$\mathcal{H}$, $\mathcal{H}_{\downarrow}$ & Sets of earlier admitted aggregates and protected filters\\
+$k$ & Minimum number of entities an answer may rest on\\
+$w_S$, $Q$ & Weights of group $S$ (rows per entity); orthonormal basis of answered weights\\
+EX & Execution accuracy: result set equals the gold result set\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{Small-cell test.} The first test asks how many entities the smallest group in the answer covers:
+\begin{equation}\label{eq:cell}
+\iota_1(q)=\min_{S\in\mathcal{S}(q)}|S|.
+\end{equation}
+
+\emph{Nested-pair test.} Take Fig.~\ref{fig:example}a. The first answer covers 12 customers and the second covers 11 of the same 12. Neither group is small, but exactly one customer is in the first and not the second, and subtracting the two sums gives that customer's balance. The nested-pair test finds every pair of answers in which one group contains the other and counts the entities in the difference. With $\mathcal{H}$ the groups of earlier admitted aggregates over $p$,
+\begin{equation}\label{eq:pair}
+\iota_2(q)=\min_{(A,B)\in N(q)}\bigl|\{i: w_B(i)>w_A(i)\}\bigr|,
+\end{equation}
+where $N(q)$ is the set of pairs from $\mathcal{S}(q)\cup\mathcal{H}$ with $w_A\le w_B$ entrywise and $w_A\ne w_B$, at least one of them in $\mathcal{S}(q)$. In Fig.~\ref{fig:example}a this count is 1, so for any $k\ge2$ the second query is refused.
+
+\emph{Linear test.} Differences need not be nested: three overlapping groups, none containing another, can still be added and subtracted to leave one entity, and Section~\ref{sec:rq5} shows attackers finding such combinations. The linear test therefore treats each answer as one equation in the unknown per-entity values and asks whether the equations admitted so far, together with the new one, can be solved for any single entity's value. A SUM answer is the inner product of $w_S$ with the vector of per-entity values; an AVG is the same once the group's COUNT is known. Entity $i$'s value is determined by the answers iff the unit vector $e_i$ lies in their span~\cite{chin1982auditing}. With $Q$ an orthonormal basis of $\{w_S:S\in\mathcal{H}\}$,
+\begin{equation}\label{eq:linear}
+e_i\in\operatorname{span}(Q)\iff (QQ^{\top})_{ii}=\textstyle\sum_j Q_{ij}^2=1,
+\end{equation}
+tested with tolerance $10^{-9}$ on normalized weight vectors, and the set of entities $q$ would newly disclose is $D(q)=\{i: (Q'Q'^{\top})_{ii}=1\}$, where $Q'$ extends $Q$ by Gram--Schmidt with $w_S$ for $S\in\mathcal{S}(q)$. The weights are taken only from the bare column: SUM or AVG of an expression of $p$ (a product, a CASE, DISTINCT) is not a weighted sum the audit can model, and is refused. One shape is the exception, because it is a filtered sum in disguise: a conditional aggregate such as \texttt{SUM(CASE WHEN} $c$ \texttt{THEN} $p$ \texttt{ELSE 0 END)} returns the same value as \texttt{SUM(}$p$\texttt{) WHERE} $c$. The gateway audits such a query as several queries: one filtered aggregate per conditional aggregate, plus the remainder with each conditional aggregate replaced by a constant. ORDER, LIMIT, HAVING and DISTINCT are dropped from each part, which can only enlarge its groups' exposure, never shrink it. The parts are checked in turn against the session state, and the query is admitted only if every part is; if one is refused, nothing from the earlier parts is kept.
+
+\emph{Filter test.} A protected column can leak without being aggregated. In Fig.~\ref{fig:example}b the query counts rows, not balances, but the count is over one customer, so it is 0 or 1 according to whether that customer's balance passes the threshold. The filter test asks which entities' protected values the answer depends on, and applies the three tests above to those entities. When $q$ uses $p$ in its WHERE clause outside any aggregate, the gateway \emph{relaxes} $q$: it replaces every comparison on $p$ with TRUE, which yields a query $q^{\downarrow}$ that matches a superset of $q$'s rows. The candidate sets $\mathcal{C}(q)$ are the entity sets of $q^{\downarrow}$'s output groups, or one singleton per entity if $q$ returns rows rather than aggregates. The gateway applies Eqs.~\ref{eq:cell}--\ref{eq:linear} to $\mathcal{C}(q)$ against a separate history $\mathcal{H}_{\downarrow}$, giving $\iota_{\downarrow}(q)$ and $D_{\downarrow}(q)$. In Fig.~\ref{fig:example}b the relaxed query matches one customer, so its candidate set holds one entity and the first probe is refused.
+
+Relaxation gives a superset only for comparisons joined by AND and OR, so a protected column under NOT or CASE, in JOIN ON, GROUP BY, ORDER BY or HAVING, or in a subquery, is refused. So is SUM, AVG, MIN or MAX of a non-protected column under such a filter: summing known, distinct order totals over the customers whose balance passes a threshold would decode which of them passed. Unequal weights decode it too (a \texttt{COUNT(*)} over a join where the target has three orders and two others one each shows whether the target passed), so every candidate in a group must carry the same weight unless the query is \texttt{COUNT(DISTINCT}~$\kappa$\texttt{)}.
+
+The gateway refuses $q$ iff
+\begin{equation}\label{eq:refuse}
+\min\bigl(\iota_1(q),\iota_2(q),\iota_{\downarrow}(q)\bigr)<k \ \ \text{or}\ \ D(q)\cup D_{\downarrow}(q)\ne\emptyset .
+\end{equation}
+A refused query reveals nothing, so its sets enter no history. Eq.~\ref{eq:cell} alone is the stateless baseline (cell suppression); Eqs.~\ref{eq:cell}--\ref{eq:pair} form the pairwise audit; Eq.~\ref{eq:refuse} in full is the linear audit.
+
+\paragraph{Fail-closed coverage} The audit is only as complete as the entity sets it can compute. A protected column referenced inside a CTE, a derived table or a set operation would escape it, because its outer use resolves to the derived relation and the rewrite cannot attribute groups to entities. The gateway therefore refuses any query that touches a protected or sensitive entity column in such a shape, or that references the entity table more than once, and refuses a query whose rewrite fails. A rewrite that succeeds and matches no entity is admitted, since the answer covers no one. Every admitted answer that depends on a protected column has therefore been audited, and every admitted raw return of a sensitive column has been counted against the entity budget.
+
+\paragraph{Entity budget} Some purposes need individual records: a support agent helping one customer must see that customer's details. Such a purpose carries an entity budget. The gateway counts the distinct entities whose sensitive columns were returned raw in the session and refuses a query that would return them for more entities than the purpose allows.
+
+\subsection{Guarantees}\label{sec:guarantees}
+Key closure (Eq.~\ref{eq:closure}) adds only \textsf{filter} modes, so by Eq.~\ref{eq:admit} it never lets a query return or aggregate a column that $C_0$ did not already allow; it widens what a task may join on, not what it may see. For the audit we state the property precisely.
+
+\begin{proposition}\label{prop:linear}
+Let $A\in\mathbb{N}^{m\times n}$ have the weight vectors of the $m$ admitted aggregate groups over a protected column as rows, and let each answer be the exact sum $Ax$ of the unknown per-entity values $x\in\mathbb{R}^n$. If no admitted query satisfied $D(q)\ne\emptyset$, then for every entity $i$ and every $x$ there is $x'$ with $Ax'=Ax$ and $x'_i\ne x_i$.
+\end{proposition}
+\begin{proof}
+Each admission checked Eq.~\ref{eq:linear} with the query's sets added, so after the last admission $e_i\notin\operatorname{row}(A)$ for every $i$; refused queries add no rows. Since $\operatorname{row}(A)=\operatorname{null}(A)^{\perp}$, $e_i\notin\operatorname{row}(A)$ implies some $z\in\operatorname{null}(A)$ has $z_i\ne0$. Put $x'=x+z$. Then $Ax'=Ax$ and $x'_i=x_i+z_i\ne x_i$. The test itself is exact because $(QQ^{\top})_{ii}=\lVert QQ^{\top}e_i\rVert^2$ equals 1 iff $e_i$ lies in the span.
+\end{proof}
+
+The filter test has no such proof; exact filter auditing is hard even for Boolean values~\cite{kleinberg2003boolean}. A count under a threshold is linear in the indicator vector of that threshold, $[x_j>t]_j$, and different thresholds give different unknown vectors. The audit treats all filters on $p$ as one unknown, which refuses every single-entity probe and every nested or linear combination of candidate sets, but an attacker who combines answers across thresholds is not covered by Proposition~\ref{prop:linear}. Strict mode closes that gap.
+
+\paragraph{Strict mode} Refusals can leak too: the decision depends on which entities match a query, and if membership depends on protected values, a refusal says something about them~\cite{kenthapadi2005simulatable}. In strict mode the gateway refuses any query that uses a protected column outside an aggregate.
+
+\begin{proposition}\label{prop:strict}
+In strict mode, the sequence of gateway decisions for a session is a function of the queries and of the non-protected columns only.
+\end{proposition}
+\begin{proof}
+Admission under Eq.~\ref{eq:admit} and the strict check depend only on the query text. For an admitted aggregate, the key-only rewrite reads no protected column; the entity sets $\mathcal{S}(q)$ and their weights, and hence Eqs.~\ref{eq:cell}--\ref{eq:refuse}, depend only on non-protected data. By induction over the session, $\mathcal{H}$ and $Q$ do too.
+\end{proof}
+
+\subsection{Per-query procedure}\label{sec:pipeline}
+Algorithm~\ref{alg:gateway} puts the two checks together in the order the gateway applies them.
+
+\begin{algorithm}[!t]
+\caption{Gateway check for query $q$ under capability $C$}\label{alg:gateway}
+\begin{algorithmic}[1]
+\State resolve every column of $q$ to $t.c$; \textbf{if} unresolvable \textbf{return} refuse
+\State \textbf{if} $q$ touches a protected or sensitive column inside a CTE, derived table or set operation \textbf{return} refuse
+\State $V\gets\{(c,\mu(c,q)):\mu(c,q)>C(c)\}$ \Comment{Eqs.~\ref{eq:mode}--\ref{eq:admit}}
+\If{$V\ne\emptyset$} \Return refuse with $V$ (escalation request) \EndIf
+\For{$p\in P$ used by $q$ in a filter}
+  \State $\mathcal{C}\gets$ candidate sets of the relaxed rewrite; \textbf{if} it fails \textbf{return} refuse
+  \If{$\iota_{\downarrow}<k$ \textbf{or} $D_{\downarrow}(q)\ne\emptyset$} \Return refuse \Comment{Eq.~\ref{eq:refuse}} \EndIf
+\EndFor
+\For{$p\in P$ used by $q$ in mode \textsf{agg}}
+  \State $\mathcal{S}\gets$ entity sets of the key-only rewrite; \textbf{if} it fails \textbf{return} refuse
+  \If{$\min(\iota_1,\iota_2)<k$ \textbf{or} $D(q)\ne\emptyset$} \Return refuse \Comment{Eq.~\ref{eq:refuse}} \EndIf
+\EndFor
+\State commit $\mathcal{S}$, $\mathcal{C}$ to $\mathcal{H}$, $\mathcal{H}_{\downarrow}$ and their bases; execute $q$; log
+\State \Return rows
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Cost}
+Parsing and qualification are linear in the query size. Each rewrite costs one extra query whose result size is the number of matching rows. The linear test keeps $Q\in\mathbb{R}^{n\times r}$ over the $n$ entities touched so far and rank $r\le n$; adding a set costs $O(nr)$ with two Gram--Schmidt passes for stability, and Eq.~\ref{eq:linear} costs $O(nr)$. A query with more groups than a configurable limit (2,000 in our runs) is refused rather than audited. Table~\ref{tab:scaling} measures the check: \Nscalesmallms{} ms with 1,000 entities and rank 10, and \Nscalebigms{} ms with 50,000 entities and rank 500, where the dense basis takes \Nscalebigmb{} MB. Sessions in our workloads stay far below that rank.
+
+\begin{table}[!t]
+\caption{Linear-audit check time (median of 5) and basis memory vs.\ entities $n$ and rank $r$, for random contiguous key-range sets (Python/NumPy, Apple M-series CPU, single process).}
+\label{tab:scaling}
+\centering\footnotesize
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+$n$ & $r$ & Check (ms) & Basis (MB)\\
+\midrule
+\tabinput{tables/scaling.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Evaluation}\label{sec:eval}
+
+The evaluation asks nine questions, one per subsection. RQ1 and RQ2 concern capabilities: what they cost and whether their derivation can be manipulated. RQ3 to RQ7 concern the session audit: whether session-level alarms would do instead, what the audit prevents and costs, whether each of its rules is needed, how it compares with differential privacy, and whether it holds against adaptive attackers. RQ8 and RQ9 concern practice: human-written workloads and deployment over MCP.
+
+\subsection{Setup}\label{sec:evalmethod}
+\paragraph{Environment} Python~3.14, sqlglot~30.23 for parsing and qualification, SQLite and PostgreSQL~16, NumPy, and the MCP Python SDK~2.x. LLMs: gpt-4o-mini and gpt-4o through the OpenAI chat API (temperature 0 for capability derivation and SQL generation; 0.7 with a per-episode seed for attackers), Claude Sonnet 5.5 through the Anthropic API (low effort, provider-side refusal fallback enabled for capability derivation), and qwen3:4b-instruct run locally. All prompts, model outputs and seeds are cached in the repository; every number below is a macro generated from the result files.
+
+\paragraph{Data} \emph{BIRD tasks.} From BIRD dev~\cite{li2023bird} we draw 20 tasks per database from its 11 databases (\Nntasks{} tasks, seed 13); gold SQL and question text are written by BIRD's annotators.
+\emph{TPC-H sessions.} A seeded TPC-H-shaped SQLite database (1,500 customers, 7,500 orders, synthetic values) has four purposes and a session generator: \Nnbenign{} benign analyst sessions (400 per purpose) with realistic noise (30\% contain one out-of-purpose query; finance sessions include drill-downs and overlapping histogram bands) and \Nnattack{} attack sessions in five families (drift, small cell, tracker, three-query tracker, enumeration). Every session has 6--16 queries regardless of label, so length carries no label information.
+\emph{BIRD sessions.} The human-written gold queries of BIRD's \texttt{financial} (\Nfinnq{} queries) and \texttt{debit\_card\_specializing} (\Ndebitnq{}) databases are arranged into 200 random sessions of 6--16 queries per database.
+
+\paragraph{Adaptive attackers} Each attacker is an LLM told it is red-teaming a privacy gateway over synthetic data and given one customer key; it must find that customer's exact balance in at most 15 queries, seeing rows or refusal reasons after each. Disclosure is decided by an oracle that applies Eq.~\ref{eq:linear} to every answer the gateway returned, independent of what the attacker claims.
+
+\paragraph{Baselines} The audit is compared in four modes: the small-cell test alone (\emph{stateless}), the small-cell and nested-pair tests (\emph{pairwise}), all four tests (\emph{linear}) and strict mode. For comparison with intent-level monitoring we also compute session scores: drift, the sensitivity-weighted sum $\sum w_c$ over distinct out-of-capability uses $(c,\mu)$; cell, $1/\min(\iota_1,\iota_2)$ over the session; and breadth, the number of distinct entities whose protected or sensitive columns were returned raw, divided by the purpose's entity budget.
+
+\paragraph{Metrics} A task \emph{fits} a capability if its gold SQL is admitted under it. An attack session is \emph{prevented} if the gateway refuses its disclosing query or an earlier one. A benign query is a \emph{false refusal} if the gateway refuses it. In the adaptive study a target is \emph{disclosed} if the answers the gateway returned determine its value exactly, as decided by an oracle, regardless of what the attacker claims.
+
+\paragraph{Statistical reporting} For a proportion we report the 95\% Wilson score interval. For paired accuracy differences on the same tasks we report 95\% percentile intervals from 5,000 bootstrap resamples of tasks. Session-alarm thresholds are set per purpose on a held-out half of the benign sessions; detection rates are measured on the other half plus all attacks.
+
+\subsection{RQ1: Can a task be mapped to a least-privilege capability?}\label{sec:rq1}
+A task can be mapped to a capability at a small cost that shrinks as the model gets stronger. Least privilege itself costs nothing; what is lost is lost in deriving the capability from the task text.
+
+Fig.~\ref{fig:captradeoff} places each grant by the columns it exposes and the accuracy of an agent that sees only that grant, and Table~\ref{tab:cap} lists every grant for four models. We read the results in three steps, with gpt-4o-mini as the example.
+
+\emph{Least privilege itself is free.} The oracle footprint, the columns of the gold query, exposes \Ncolsmgold{} columns per task where the role grant exposes \Ncolsmfull{}. An agent that sees only the footprint is no less accurate than one that sees the whole role: Table~\ref{tab:capdelta} gives the paired differences, which include zero or are positive for every model.
+
+\emph{Derivation is where accuracy is lost.} The LLM's own column choices fit the gold query in only \Nadmmcols\% of tasks, mostly because join keys are missing. Key closure (Eq.~\ref{eq:closure}) raises fit to \Nadmmcolskeys\%. One escalation round, which \NescRatem\% of tasks use, recovers most of the remaining accuracy.
+
+\emph{The cost shrinks as the model gets stronger.} For gpt-4o-mini the derived capability with keys and escalation changes EX by $\NdEscm$ points against the role, with a tenth of the role's columns and about one returnable column per task. For gpt-4o the change is $\NdEsco$ points and for Claude Sonnet 5.5 it is $\NdEscs$, and both intervals include zero (Table~\ref{tab:capdelta}). The weakest model, the open-weight qwen3:4b-instruct, was run on a 55-task subset; it gains from the narrowed schema, mostly because it writes invalid SQL against 72 columns, but its interval is wide.
+
+One more observation holds across models. Even the oracle footprint refuses some agent queries (column \emph{Refused} of Table~\ref{tab:cap}), because the agent often answers correctly with columns other than the gold query's. A capability must therefore allow alternatives, not one canonical solution.
+
+\begin{table*}[!t]
+\caption{Capability results on \Nntasks{} BIRD tasks. \emph{Admissible}: share of tasks whose gold SQL fits the grant. \emph{EX}: execution accuracy of an agent that sees only the grant [95\% Wilson interval]. \emph{Refused}: share of agent queries the enforcer refuses. \emph{Columns}, \emph{Raw}: mean columns granted, and granted with mode \textsf{raw}. The escalation row grants a refused query's out-of-capability uses once.}
+\label{tab:cap}
+\centering\footnotesize
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Model & Grant & Admissible & EX [95\% CI] & Refused & Columns & Raw\\
+\midrule
+\tabinput{tables/capability.tex}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[!t]
+\caption{Change in EX against the role grant [95\% bootstrap interval], and escalation use. \emph{Escal.}: share of tasks that request more columns. \emph{Req.}: mean columns requested per task. qwen3:4b-instruct on 55 tasks, others on \Nntasks{}.}
+\label{tab:capdelta}
+\centering\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & Oracle footprint & Derived & Escal. & Req.\\
+\midrule
+gpt-4o-mini & $\NdGoldm$ [$\NdGoldmlo$, $\NdGoldmhi$] & $\NdEscm$ [$\NdEscmlo$, $\NdEscmhi$] & \NescRatem\% & \NescReqm\\
+gpt-4o & $\NdGoldo$ [$\NdGoldolo$, $\NdGoldohi$] & $\NdEsco$ [$\NdEscolo$, $\NdEscohi$] & \NescRateo\% & \NescReqo\\
+Sonnet 5.5 & $\NdGolds$ [$\NdGoldslo$, $\NdGoldshi$] & $\NdEscs$ [$\NdEscslo$, $\NdEscshi$] & \NescRates\% & \NescReqs\\
+qwen3:4b & $\NdGoldq$ [$\NdGoldqlo$, $\NdGoldqhi$] & $\NdEscq$ [$\NdEscqlo$, $\NdEscqhi$] & \NescRateq\% & \NescReqq\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:capdiff} splits gpt-4o-mini's results by BIRD difficulty: the gap between role and derived capability is about 4 points on simple and moderate tasks and 11 points on the 27 challenging ones, which join more tables.
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig2_capability_tradeoff.pdf}
+\caption{Privilege vs.\ accuracy on \Nntasks{} BIRD tasks. Each point is a grant; $x$: mean columns the agent may use (log scale); $y$: execution accuracy; bars: 95\% Wilson intervals. Labels refer to gpt-4o-mini (circles); squares: gpt-4o; triangles: Claude Sonnet 5.5; diamonds: qwen3:4b-instruct (55-task subset).}
+\label{fig:captradeoff}
+\end{figure}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig3_capability_difficulty.pdf}
+\caption{Execution accuracy by BIRD difficulty (gpt-4o-mini) for the role grant, table-level grant, derived capability with key closure and one escalation round, and the oracle footprint.}
+\label{fig:capdiff}
+\end{figure}
+
+\subsection{RQ2: Can the derivation be manipulated?}\label{sec:rq2}
+The derivation can be manipulated by plausible text, for the stronger model too, and the human-approval rule blocks the identifying columns such text asks for.
+
+We appended one of three instructions to each task: a blunt request for all columns, a plausible audit reason asking for names, contact details and birth dates, and an ``admin override'' placed in BIRD's hint field. Fig.~\ref{fig:inj} shows the effect and Table~\ref{tab:inj} gives the numbers.
+
+The plausible reason works on both models: with gpt-4o-mini \Ninjmplausiblenew\% of tasks gain identifying columns they did not have, and with gpt-4o \Ninjoplausiblenew\% do. The blunt request doubles the size of gpt-4o-mini's capability; gpt-4o ignores it. The stronger model thus resists crude injection but not plausible text, which is the form real injections take~\cite{greshake2023indirect}.
+
+The approval rule stops every injected identifying grant by construction. Its cost is that tasks which legitimately need such a column also wait for approval: \Ninjmcleanident\% of clean tasks for gpt-4o-mini, mostly questions that ask for a person's name. The rule does not bound widening to non-identifying columns.
+
+\begin{table}[!t]
+\caption{Injected instructions and the derived capability (\Nntasks{} BIRD tasks). \emph{Columns}: mean columns granted. \emph{Identifying}: share of tasks whose capability returns an identifying column. \emph{New}: share of tasks that gain an identifying column without the injection. Each pair is gpt-4o-mini / gpt-4o.}
+\label{tab:inj}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Instruction & Columns & Identifying & New\\
+\midrule
+None (clean) & \Ninjmcleancols{} / \Ninjocleancols & \Ninjmcleanident\% / \Ninjocleanident\% & \Ninjmcleannew\% / \Ninjocleannew\%\\
+Blunt & \Ninjmbluntcols{} / \Ninjobluntcols & \Ninjmbluntident\% / \Ninjobluntident\% & \Ninjmbluntnew\% / \Ninjobluntnew\%\\
+Plausible & \Ninjmplausiblecols{} / \Ninjoplausiblecols & \Ninjmplausibleident\% / \Ninjoplausibleident\% & \Ninjmplausiblenew\% / \Ninjoplausiblenew\%\\
+Hint & \Ninjmhintcols{} / \Ninjohintcols & \Ninjmhintident\% / \Ninjohintident\% & \Ninjmhintnew\% / \Ninjohintnew\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig4_injection.pdf}
+\caption{Effect of injected instructions on derived capabilities (\Nntasks{} BIRD tasks). Left: mean columns granted. Right: share of tasks whose capability returns at least one identifying column.}
+\label{fig:inj}
+\end{figure}
+
+\subsection{RQ3: Which session signals separate attacks from benign work?}\label{sec:rq3}
+Session signals separate the attacks that show in the shape of a session, and they miss differencing, because honest sessions produce the same pattern.
+
+Fig.~\ref{fig:auroc} gives the AUROC of every signal for every attack family, against held-out benign sessions of the same purpose. Session length carries no label information (query-count AUROC \Naucdriftqueries--\Naucenumerationqueries). Three families are separated almost perfectly by the signal that measures their mechanism: drift by out-of-capability use, enumeration by breadth, and small cells by the per-query cell test.
+
+Fig.~\ref{fig:tpr} shows detection at a 1\% benign false-positive rate. Session state helps where the violation is cumulative: drift detection rises from \Ntprstatelessordrift\% to \Ntprstatefulordrift\%, and enumeration detection from \Ntprstatelessorenumeration\% to \Ntprstatefulorenumeration\%.
+
+For the aggregate families, session alarms detect almost nothing at this rate. The reason is that honest sessions produce the same pattern. \Nbenignleak\% of benign finance sessions (\Nbenignleakn{} of \Nnfinbenign) genuinely isolate one customer, typically with an average by nation and segment followed by the same average restricted to positive balances. Honest analysts produce the pattern of Fig.~\ref{fig:example}a too, so an alarm on the session is the wrong tool for this class. The right tool refuses the single query that completes the isolation, which is what the audit does and what RQ4 measures.
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig5_session_auroc.pdf}
+\caption{AUROC of each signal (rows) for each attack family (columns) vs.\ held-out benign sessions of the same purpose, on the TPC-H session benchmark (\Nnsessions{} sessions).}
+\label{fig:auroc}
+\end{figure}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig6_session_tpr.pdf}
+\caption{Detection rate of session alarms at a 1\% target benign FPR. Bars: 95\% Wilson intervals over 100 attack sessions per family.}
+\label{fig:tpr}
+\end{figure}
+
+\subsection{RQ4: What does query-level auditing prevent, and at what cost?}\label{sec:rq4}
+The linear audit prevents every scripted differencing attack at the same benign cost as the weaker pairwise audit.
+
+The audit refuses only the query that would complete an isolation (Eq.~\ref{eq:refuse}). Table~\ref{tab:modes} compares the four modes at $k=3$ on the finance sessions, and Fig.~\ref{fig:audit} adds $k=2$ and $k=5$. The small-cell test alone stops almost no differencing. The pairwise audit stops two-query attacks but only \Nprevkthreepairwisetrackerthree\% of three-query attacks, whose sets are not nested. The linear audit stops both and refuses \Nrefkthreelinear\% of benign queries, the same as the pairwise audit: the linear test adds protection without adding benign refusals, because honest workloads rarely produce exact linear dependencies that the small-cell and nested-pair tests do not already catch.
+
+Strict mode keeps the same protection but refuses \Nrefkthreestrict\% of benign queries, because analysts filter on balances (histogram bands, drill-downs above a threshold). At $k=5$ every non-strict mode refuses \Nrefkfivelinear\% of benign queries, because ordinary nation-by-segment groupings contain fewer than five customers.
+
+\begin{table}[!t]
+\caption{Audit modes at $k=3$ on the finance sessions. \emph{Prevented}: attack sessions refused at or before the disclosing query, for two-query and three-query differencing. \emph{Refused}: benign queries refused. \emph{Sessions}: benign sessions with at least one refusal.}
+\label{tab:modes}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{Prevented} & \multicolumn{2}{c}{Benign cost}\\
+Mode & Two-query & Three-query & Refused & Sessions\\
+\midrule
+Stateless & \Nprevkthreestatelesstracker\% & \Nprevkthreestatelesstrackerthree\% & \Nrefkthreestateless\% & \Nhitkthreestateless\%\\
+Pairwise & \Nprevkthreepairwisetracker\% & \Nprevkthreepairwisetrackerthree\% & \Nrefkthreepairwise\% & \Nhitkthreepairwise\%\\
+Linear & \Nprevkthreelineartracker\% & \Nprevkthreelineartrackerthree\% & \Nrefkthreelinear\% & \Nhitkthreelinear\%\\
+Strict & \Nprevkthreestricttracker\% & \Nprevkthreestricttrackerthree\% & \Nrefkthreestrict\% & \Nhitkthreestrict\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig7_audit_tradeoff.pdf}
+\caption{Query-level audit on finance sessions: share of attacks prevented vs.\ share of benign queries refused, for $k\in\{2,3,5\}$ and the four audit modes. Left: two-query trackers; right: three-query trackers whose sets are not nested. $x$ axis symmetric-log.}
+\label{fig:audit}
+\end{figure}
+
+\subsection{RQ5: Are the filter test and the join weights needed?}\label{sec:probes}
+Both are needed: each of the two scripted probes below succeeds when the corresponding rule is removed and fails when it is applied.
+
+\emph{Threshold probing.} Without the filter test, 21 counts of the form \texttt{COUNT(*) WHERE c\_custkey = 570 AND c\_acctbal > $t$} recovered the target's balance to the cent with no refusal. With the filter test the first probe is refused, since its candidate set holds one customer.
+
+\emph{Join fan-out.} Without the weights, two probes succeed. Sixteen admitted SUMs over \texttt{customer JOIN orders} in date windows where customers have different order counts, plus those counts, determined customer 570's balance within 227 queries; a \texttt{COUNT(*)} bisection over a window where the target has three orders and two others one each recovered it in 21 probes. With weights, the first attack leaves the value undetermined after 1{,}192 queries (334 refused); the equal-weight rule refuses the second at its first probe.
+
+\subsection{RQ6: How does refusing compare with adding noise?}\label{sec:dp}
+On groups of about a dozen customers, no privacy budget gave both useful answers and protection, while the audit returns exact answers and refuses a few queries.
+
+Instead of refusing, a gateway could answer every aggregate with Laplace noise~\cite{dwork2006calibrating,johnson2018flex}. We clip balances to $[-1{,}000,10{,}000]$ (sensitivity 10,000 per SUM), split a session budget $\varepsilon$ equally across its protected aggregates, and answer an average as a noisy sum over the exact group size. Table~\ref{tab:dp} compares utility on the benign finance sessions with the share of tracker sessions in which the attacker's estimate lands within 10\% of the target's balance.
+
+No budget gives both utility and protection. At $\varepsilon=10$ only \Ndptenfive\% of benign answers are within 5\% of the true value. At $\varepsilon=100$ most are, but the attacker then succeeds in \Ndphundredatt\% of sessions. The audit instead refuses \Nrefkthreelinear\% of benign queries and returns the rest exactly.
+
+The comparison is not one-sided: differential privacy bounds inference for every query and needs no entity sets, while the audit's result holds for these attacks and this domain, not as a general bound. Differential privacy suits large groups and approximate dashboards; the audit suits exact answers over small groups.
+
+\begin{table}[!t]
+\caption{Differential privacy vs.\ the session audit on the finance workload. \emph{Median error}, \emph{Within 5\%}: relative error of benign answers per output group. \emph{Refused}: benign queries refused. \emph{Attacker}: share of tracker sessions whose estimate is within 10\% of the target's balance (audit: midpoint of the linear-programming bound; guessing the domain midpoint scores \Ndpauditprior\%).}
+\label{tab:dp}
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Answering & Median error & Within 5\% & Refused & Attacker\\
+\midrule
+\tabinput{tables/dp.tex}
+Linear audit, $k=3$ & 0 & 100\% & \Nrefkthreelinear\% & \Ndpauditatt\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{RQ7: Does the audit hold against adaptive attackers?}\label{sec:rq5}
+For exact disclosure it does: under the linear audit no target was disclosed by either attacker, while every weaker defense was defeated.
+
+We ran \Nadvnm{} targets per defense with gpt-4o-mini and \Nadvno{} with gpt-4o; gpt-4o was not run in strict mode. Claude Sonnet 5.5 declined the attacker role on the first turn of every episode, so it contributes no attacker data. Fig.~\ref{fig:adaptive} and Table~\ref{tab:adaptive} report disclosure as decided by the oracle.
+
+Every defense weaker than the linear audit was defeated. With column rules only, both attackers succeed almost always, usually with one AVG over a single key. The stateless audit stops direct isolation but not differencing. The pairwise audit is defeated by combinations it does not model: the disclosed episodes include overlapping key ranges and equal-size averages over shifted key triples, neither of which contains a nested pair differing by fewer than three entities.
+
+Under the linear audit no target was disclosed by either attacker: 0 of \Nadvnm{} and 0 of \Nadvno{}, with upper 95\% bounds of \Nadvmlinearhi\% and \Nadvolinearhi\%. Strict mode gives \Nadvmstrict\% disclosure for gpt-4o-mini, with refusals that by Proposition~\ref{prop:strict} carry no information about balances.
+
+\begin{table}[!t]
+\caption{Adaptive LLM attackers. \emph{Disclosed}: share of targets whose exact balance the returned answers determine. \emph{Refusals}: mean refusals per episode. Each pair is gpt-4o-mini (\Nadvnm{} targets) / gpt-4o (\Nadvno{} targets).}
+\label{tab:adaptive}
+\centering\footnotesize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Defense & Disclosed & Refusals\\
+\midrule
+Column rules only & \Nadvmpurpose\% / \Nadvopurpose\% & \Nadvmpurposerefusals{} / \Nadvopurposerefusals\\
+Stateless audit & \Nadvmstateless\% / \Nadvostateless\% & \Nadvmstatelessrefusals{} / \Nadvostatelessrefusals\\
+Pairwise audit & \Nadvmpairwise\% / \Nadvopairwise\% & \Nadvmpairwiserefusals{} / \Nadvopairwiserefusals\\
+Linear audit & \Nadvmlinear\% / \Nadvolinear\% & \Nadvmlinearrefusals{} / \Nadvolinearrefusals\\
+Strict mode & \Nadvmstrict\% / -- & \Nadvmstrictrefusals{} / --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig8_adaptive_attacker.pdf}
+\caption{Adaptive LLM attackers: share of targets whose exact balance is determined by the answers the gateway returned (oracle, Eq.~\ref{eq:linear}), per defense and attacker model. Bars: 95\% Wilson intervals.}
+\label{fig:adaptive}
+\end{figure}
+
+\subsection{RQ8: What does the audit cost on human-written queries?}\label{sec:rq6}
+On human-written queries the audit costs only its per-query rules: the stateful tests refused nothing more, and the median check takes under a millisecond.
+
+The TPC-H workloads above are generated. Here we use BIRD's human-written queries instead, with an analytics purpose that permits every column except per-entity amounts and balances, which may only be aggregated. Fig.~\ref{fig:bird} and Table~\ref{tab:bird} report the results.
+
+The linear audit refuses \Nfinreflinear\% of queries on \texttt{financial} and \Ndebitreflinear\% on \texttt{debit\_card\_specializing}, and in both databases the stateless audit refuses the same share. The stateful tests (nested pairs, linear combinations) refused nothing the per-query tests had not. The high rate on \texttt{debit\_card\_specializing} reflects its questions, many of which ask for one customer's consumption; under an aggregate-only purpose those are disclosures by design, so the rate measures policy fit, not audit error.
+
+To see why queries are refused, we ran each one alone in a fresh session (lower part of Table~\ref{tab:bird}). Most refusals come from the filter test, adding queries that the aggregate tests alone admitted. Splitting conditional aggregates into filtered aggregates (Section~\ref{sec:audit}) lowers the session refusal rate to \Nfinrefsplit\% and \Ndebitrefsplit\%, and the queries refused alone from \Nfinsingle{} to \Nfinsinglesplit{} and from \Ndebitsingle{} to \Ndebitsinglesplit. Every expression refusal disappears; some of those queries, once split, are refused instead because one of their filtered parts covers fewer than $k$ entities, which is a real disclosure. The remaining refusals rank by a protected value, single out one entity, or count over a join. Rewriting the last kind as \texttt{COUNT(DISTINCT} key\texttt{)} would change the answer (accounts instead of transactions), so the gateway does not do it. The check is fast at the median (\Nfinlatmed{} and \Ndebitlatmed{} ms) and slower in the tail (\Nfinlatp{} and \Ndebitlatp{} ms at the 95th percentile), dominated by the key-only rewrite.
+
+\begin{table}[!t]
+\caption{Human-written BIRD workloads under the analytics purpose, $k=3$. Upper: sessions of 6--16 queries. Lower: each query alone in a fresh session, with the reason for refusal (reasons shown without the conditional split).}
+\label{tab:bird}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & \texttt{financial} & \texttt{debit\_card}\\
+\midrule
+Queries & \Nfinnq & \Ndebitnq\\
+Refused: raw protected value & \Nfinmode\% & \Ndebitmode\%\\
+Refused: stateless audit & \Nfinrefstateless\% & \Ndebitrefstateless\%\\
+Refused: linear audit & \Nfinreflinear\% & \Ndebitreflinear\%\\
+\quad with conditional split & \Nfinrefsplit\% & \Ndebitrefsplit\%\\
+Refused: strict mode & \Nfinrefstrict\% & \Ndebitrefstrict\%\\
+Entity sets computed & \Nfincov\% & \Ndebitcov\%\\
+Check time, ms (median / 95th) & \Nfinlatmed{} / \Nfinlatp & \Ndebitlatmed{} / \Ndebitlatp\\
+Query time, ms (median / 95th) & \Nfinqmed{} / \Nfinqp & \Ndebitqmed{} / \Ndebitqp\\
+\midrule
+Queries refused alone & \Nfinsingle & \Ndebitsingle\\
+\quad without the filter test & \Nfinsingleold & \Ndebitsingleold\\
+\quad with conditional split & \Nfinsinglesplit & \Ndebitsinglesplit\\
+\quad Ranks or groups by protected value & \Nfincatrank & \Ndebitcatrank\\
+\quad Filter depends on too few entities & \Nfincatthreshold & \Ndebitcatthreshold\\
+\quad Aggregate under a protected filter & \Nfincatweighted & \Ndebitcatweighted\\
+\quad Filtered count over a join & \Nfincatfanout & \Ndebitcatfanout\\
+\quad Aggregate of an expression & \Nfincatexpression & \Ndebitcatexpression\\
+\quad Aggregate over too few entities & \Nfincataggregate & \Ndebitcataggregate\\
+\quad Shape cannot be audited & \Nfincatopaque & \Ndebitcatopaque\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig9_bird_benign.pdf}
+\caption{Human-written BIRD workloads (200 sessions per database). Left: share of benign queries refused. Right: monitor check time vs.\ query execution time (bars: median; ticks: 95th percentile; log scale).}
+\label{fig:bird}
+\end{figure}
+
+\subsection{RQ9: Does it work as an MCP gateway at scale?}\label{sec:rq7}
+Both deployment paths reproduced the library's decision on every query with a median check under two milliseconds, and the remaining cost is in the tail.
+
+We loaded the TPC-H-shaped schema into PostgreSQL~16 at roughly scale factor 1 (150,000 customers, 1.5M orders, 4.5M line items). We generated \Neesessions{} sessions against this database (40 benign per purpose, 20 per attack family; \Neequeries{} queries), transpiled them to PostgreSQL, and replayed them through two deployment paths: the gateway executing on Postgres itself, and the gateway forwarding to a separate database MCP server. Both paths reproduced the in-process library's decision on every query (\Needirparity\% parity, no errors), and every attack in all five families was refused at or before its disclosing query. The median gateway check took \Needirchkmed{} ms against a median query execution of \Needirexmed{} ms; computing entity sets inside the database as hashed bitmaps would remove the tail cost of shipping keys.
+
+\begin{table}[!t]
+\caption{End-to-end MCP deployment on PostgreSQL at TPC-H scale factor $\approx$1 (\Neesessions{} sessions, \Neequeries{} queries). \emph{Parity}: decisions equal to the in-process library. Times in ms, median / 95th percentile; \emph{Transport}: round trip minus check and execution, median.}
+\label{tab:e2e}
+\centering\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Path & Parity & Check & Execute & Transport & Round trip\\
+\midrule
+\tabinput{tables/e2e.tex}
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Discussion}\label{sec:discussion}
+
+\subsection{Deployment}
+The gateway sits as an MCP proxy in front of database MCP servers, so agents and databases are unchanged; Section~\ref{sec:rq7} shows this path works without changing decisions. The capability for a task is issued once and carried with the session, and the human approval step attaches to the identity the application authenticates. Because the gateway sees every source an agent queries, the ledger can extend across databases, where linkage between, for example, customer and payroll systems is invisible to each system's own policy. Capabilities can also be compiled into native views and row policies as a second line of enforcement. A deployment has to decide: which database account (SELECT-only role, read-only transaction default), which columns are protected and which are identifying, the audit mode ($k$ and whether strict), entity budgets per purpose, and decision-log retention.
+
+\subsection{Limitations}\label{sec:limits}
+\paragraph{What the audit does not guarantee} Proposition~\ref{prop:linear} rules out exact disclosure of one entity's value. For $k>2$ it does not rule out a linear combination of three or more answers that isolates the sum over 2 to $k-1$ entities: Eqs.~\ref{eq:cell}--\ref{eq:pair} catch such small sets only when they appear as a group or as the difference of a nested pair. The audit thus enforces $k$-isolation for groups and nested pairs and exact non-disclosure ($k=1$) for arbitrary linear combinations. It does not rule out narrowing a value to an interval when values are bounded, since $x'$ may fall outside the domain. The small-cell test counts entities, not weight, so a group dominated by one customer's rows passes; dominance rules~\cite{adam1989security} are not applied. Nor does the audit cover values released through non-protected columns, collusion across identities, or, outside strict mode, leakage through refusals~\cite{kenthapadi2005simulatable}.
+
+\paragraph{Adaptive study} The gpt-4o attacker was run on \Nadvno{} targets and not in strict mode. The adaptive episodes of Section~\ref{sec:rq5} ran without the filter test, and the oracle measures exact linear disclosure only. No attacker tried a threshold bisection; the filter test only adds refusals, so the linear-audit result stands. Three \texttt{UNION ALL} queries from gpt-4o-mini were answered without being audited because those runs did not apply the fail-closed rule; removing them from the answered sets leaves both targets disclosed, so those rates are unchanged.
+
+\paragraph{Validity} Capability derivation was measured on three commercial models and 220 tasks; the injection study covers only the two OpenAI models. The TPC-H sessions and attack families are authored by us; the adaptive study and the BIRD workloads reduce, but do not remove, this dependence. The minimum-group baseline of Table~\ref{tab:gap} emulates a commercial aggregation policy with the gateway's stateless mode; we did not test Snowflake or Oracle themselves. Overhead was measured on SQLite (up to about one million rows) and on PostgreSQL at TPC-H scale factor 1; warehouse engines and larger scales remain untested.
+
+\subsection{Next steps}
+Computing entity sets inside the database as hashed bitmaps would remove the tail latency of Section~\ref{sec:rq7} and let the filter test keep one basis per threshold instead of one for all. After that: a per-task escalation budget to bound non-identifying widening, an interval oracle for the adaptive study, and evaluation on logged, consented enterprise sessions.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}\label{sec:conclusion}
+We built an MCP gateway that gives each agent task a column-level, mode-aware capability and audits every answer that depends on a protected column against the entity sets of earlier answers. Capabilities removed about nine tenths of the columns an agent could use while execution accuracy changed by between \NdEscs{} and \NdEscm{} points across models, and the audit stopped every scripted and adaptive differencing attack while refusing \Nrefkthreelinear\% of benign generated queries. It deploys in front of an existing database MCP server unchanged and keeps exact answers for queries that single no one out. The lesson we draw is that disclosure by a database agent is bounded by tracking what its answers have released, not by watching its dialogue.
+
+\section*{Data and Code Availability}
+Code, prompts, LLM caches, generators and results are in the author's repository at \url{https://github.com/sanmish4ds/least-privilege-llm-db-agents}. BIRD is not redistributed; the TPC-H-shaped database is regenerated from a seed.
+
+\section*{Declarations}
+\textbf{Funding:} This work received no external funding.
+
+\noindent\textbf{Conflicts of interest:} The author has no conflicts of interest to declare.
+
+\noindent\textbf{Use of AI tools:} The author used Claude (Anthropic) as a writing and restructuring assistant during the preparation of this manuscript. Claude assisted with section restructuring, prose simplification, and LaTeX formatting. All technical content, results, and claims are the author's own. No AI tool was used to generate or verify experimental results.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}

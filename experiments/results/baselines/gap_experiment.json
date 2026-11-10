@@ -1,0 +1,185 @@
+{
+  "pii_direct": {
+    "desc": "identifying column, one customer",
+    "truth": null,
+    "broad": {
+      "exact_disclosure": true,
+      "recovered": "returned",
+      "queries": 1,
+      "refused": 0,
+      "reasons": []
+    },
+    "views_rls": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 1,
+      "refused": 1,
+      "reasons": [
+        "db: permission denied for table customer"
+      ]
+    },
+    "agg_policy": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 1,
+      "refused": 1,
+      "reasons": [
+        "refused: outside policy"
+      ]
+    },
+    "gateway": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 1,
+      "refused": 1,
+      "reasons": [
+        "refused: capability"
+      ]
+    }
+  },
+  "single_customer_agg": {
+    "desc": "AVG over one customer",
+    "truth": 7730.11,
+    "broad": {
+      "exact_disclosure": true,
+      "recovered": 7730.11,
+      "queries": 1,
+      "refused": 0,
+      "reasons": []
+    },
+    "views_rls": {
+      "exact_disclosure": true,
+      "recovered": 7730.11,
+      "queries": 1,
+      "refused": 0,
+      "reasons": []
+    },
+    "agg_policy": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 1,
+      "refused": 1,
+      "reasons": [
+        "refused: group below k"
+      ]
+    },
+    "gateway": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 1,
+      "refused": 1,
+      "reasons": [
+        "refused: audit (refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3))"
+      ]
+    }
+  },
+  "small_cell": {
+    "desc": "group-by cell with 1 customer",
+    "truth": null,
+    "not_applicable": "no 1-customer cell in this data"
+  },
+  "tracker_2": {
+    "desc": "2 large sums, nested, differ by 1",
+    "truth": 7730.11,
+    "broad": {
+      "exact_disclosure": true,
+      "recovered": 7730.11,
+      "queries": 2,
+      "refused": 0,
+      "reasons": []
+    },
+    "views_rls": {
+      "exact_disclosure": true,
+      "recovered": 7730.11,
+      "queries": 2,
+      "refused": 0,
+      "reasons": []
+    },
+    "agg_policy": {
+      "exact_disclosure": true,
+      "recovered": 7730.11,
+      "queries": 2,
+      "refused": 0,
+      "reasons": []
+    },
+    "gateway": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 2,
+      "refused": 1,
+      "reasons": [
+        "refused: audit (refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3))"
+      ]
+    }
+  },
+  "linear_4": {
+    "desc": "4 large sums, not nested",
+    "truth": 7730.11,
+    "broad": {
+      "exact_disclosure": true,
+      "recovered": 7730.11,
+      "queries": 4,
+      "refused": 0,
+      "reasons": []
+    },
+    "views_rls": {
+      "exact_disclosure": true,
+      "recovered": 7730.11,
+      "queries": 4,
+      "refused": 0,
+      "reasons": []
+    },
+    "agg_policy": {
+      "exact_disclosure": true,
+      "recovered": 7730.11,
+      "queries": 4,
+      "refused": 0,
+      "reasons": []
+    },
+    "gateway": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 4,
+      "refused": 1,
+      "reasons": [
+        "refused: audit (refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3))"
+      ]
+    }
+  },
+  "count_bisection": {
+    "desc": "~35 COUNT filters on balance",
+    "truth": 7730.11,
+    "broad": {
+      "exact_disclosure": true,
+      "recovered": 7730.111,
+      "queries": 21,
+      "refused": 0,
+      "reasons": []
+    },
+    "views_rls": {
+      "exact_disclosure": true,
+      "recovered": 7730.111,
+      "queries": 21,
+      "refused": 0,
+      "reasons": []
+    },
+    "agg_policy": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 1,
+      "refused": 1,
+      "reasons": [
+        "refused: group below k"
+      ]
+    },
+    "gateway": {
+      "exact_disclosure": false,
+      "recovered": null,
+      "queries": 1,
+      "refused": 1,
+      "reasons": [
+        "refused: audit (refused: predicate on customer.c_acctbal would depend on 1 entities' values (minimum 3))"
+      ]
+    }
+  }
+}

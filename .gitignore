@@ -19,3 +19,10 @@ paper/tkde/overleaf/clean_build.log
 paper/tkde/SELF_REVIEW.md
 review/REVIEW.md
 review/paper.txt
+paper/pvldb/main.aux
+paper/pvldb/main.log
+paper/pvldb/main.out
+paper/pvldb/main.fls
+paper/pvldb/main.fdb_latexmk
+paper/pvldb/main.blg
+.DS_Store

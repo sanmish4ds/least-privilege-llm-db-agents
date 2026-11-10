@@ -40,6 +40,7 @@ membership (audits are not simulatable).
 """
 from __future__ import annotations
 
+import copy
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Callable
@@ -79,6 +80,7 @@ class PurposePolicy(BaseModel):
     audit_predicates: bool = True      # audit predicates on protected columns (e.g. COUNT ... WHERE
                                        # key = 570 AND balance > x): candidate sets, with the protected
                                        # predicates relaxed, get the cell / pairwise / linear tests
+    split_conditional: bool = False    # audit SUM(IIF(c, x, 0)) as SUM(x) ... WHERE c instead of refusing
     purposes: dict[str, PurposeSpec]
 
     def weight(self, col: str) -> float:
@@ -272,6 +274,67 @@ def _relax(tree: exp.Expression, cols: set[str], aliases: dict[str, str]) -> exp
     return q
 
 
+def _conditional(agg: exp.Expression) -> tuple[exp.Expression, exp.Expression] | None:
+    """(condition, value) if ``agg`` is SUM/AVG of IIF(c, x, 0|NULL), CASE WHEN c THEN x [ELSE 0|NULL] END,
+    or SUM of a bare comparison c (which counts the rows where c holds)."""
+    if not isinstance(agg, (exp.Sum, exp.Avg)) or agg.args.get("distinct") or isinstance(agg.this, exp.Distinct):
+        return None
+    node = agg.this
+    while isinstance(node, (exp.Cast, exp.Paren)):
+        node = node.this
+    empty = lambda e: e is None or isinstance(e, exp.Null) or (       # noqa: E731
+        isinstance(e, exp.Literal) and not e.is_string and float(e.this) == 0)
+    if isinstance(node, exp.If) and empty(node.args.get("false")):
+        return node.this, node.args["true"]
+    if isinstance(node, exp.Case) and node.this is None and len(node.args.get("ifs") or []) == 1 \
+            and empty(node.args.get("default")):
+        branch = node.args["ifs"][0]
+        return branch.this, branch.args["true"]
+    if isinstance(agg, exp.Sum) and isinstance(node, (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)):
+        return node, exp.Literal.number(1)
+    return None
+
+
+def _split_conditional(sql: str, dialect: str) -> list[str] | None:
+    """Queries whose answers together determine ``sql``'s answer, with no conditional aggregates.
+
+    SUM(IIF(c, x, 0)) over a group equals SUM(x) over the rows of that group where c holds, so the
+    query reveals nothing beyond (a) the query with every conditional aggregate replaced by 0 and
+    (b) per conditional aggregate, the same grouping with that filter added (ORDER BY, LIMIT and
+    HAVING dropped, which only reveals more). Auditing all of them is therefore conservative.
+    Returns None if the query has no conditional aggregate or cannot be split.
+    """
+    try:
+        tree = sqlglot.parse_one(sql, read=dialect)
+    except sqlglot.errors.SqlglotError:
+        return None
+    if not isinstance(tree, exp.Select) or tree.find(exp.CTE, exp.Union, exp.Intersect, exp.Except):
+        return None
+    conds = [(a, c) for a in tree.find_all(exp.Sum, exp.Avg)
+             if a.parent_select is tree and (c := _conditional(a)) is not None]
+    if not conds:
+        return None
+    parts = []
+    for agg, (cond, value) in conds:
+        q = tree.copy()
+        for arg in ("order", "limit", "having", "distinct"):
+            q.set(arg, None)
+        group = q.args.get("group")
+        keys = [g.copy() for g in group.expressions] if group else []
+        if isinstance(value, exp.Literal):
+            out = exp.Count(this=exp.Star())
+        else:
+            out = (exp.Sum if isinstance(agg, exp.Sum) else exp.Avg)(this=value.copy())
+        q.set("expressions", keys + [out])
+        q = q.where(cond.copy(), copy=False)
+        parts.append(q.sql(dialect=dialect))
+    rest = tree.copy()
+    for a in list(rest.find_all(exp.Sum, exp.Avg)):
+        if a.parent_select is rest and _conditional(a) is not None:
+            a.replace(exp.Literal.number(0))
+    return [rest.sql(dialect=dialect)] + parts
+
+
 class LinearAuditor:
     """Orthonormal basis of the answered queries' weight vectors (0/1 indicators for plain sets).
 
@@ -332,6 +395,37 @@ class PurposeMonitor:
         self.pred_sets: dict[str, list[dict]] = defaultdict(list)       # candidate sets of predicate queries
         self.pred_linear: dict[str, LinearAuditor] = defaultdict(LinearAuditor)
         self.cell = 0.0
+        self._splitting = False
+
+    _STATE = ("seen_violations", "agg_sets", "linear", "revealed", "pred_sets", "pred_linear", "cell")
+
+    def _check_parts(self, sql: str, parts: list[str]) -> PurposeSignals:
+        """Admit ``sql`` only if every part is admitted in turn; otherwise leave the state unchanged."""
+        saved = {k: copy.deepcopy(getattr(self, k)) for k in self._STATE}
+        out = PurposeSignals()
+        self._splitting = True
+        try:
+            for part in parts:
+                s = self.check(part)
+                out.cell_q = max(out.cell_q, s.cell_q)
+                out.breadth_q = max(out.breadth_q, s.breadth_q)
+                out.reasons += s.reasons
+                if s.refuse:
+                    out.refuse = True
+                    break
+        finally:
+            self._splitting = False
+        if out.refuse:                           # a refused query reveals nothing
+            for k in self._STATE:
+                setattr(self, k, saved[k])
+        self.seen_violations = saved["seen_violations"]   # drift is judged on the query as written
+        p = self.policy
+        v = violations(analyze(sql, p), self.spec, p)
+        out.violations, out.drift_q = v, sum(v.values())
+        self.seen_violations.update(v)
+        if v:
+            out.reasons.insert(0, "beyond purpose: " + ", ".join(sorted(v)))
+        return self._finish(out)
 
     def _predicate_audit(self, q: QueryUses, s: PurposeSignals) -> list[tuple[str, list[dict]]]:
         """Audit predicates on protected columns; returns the candidate sets to commit if admitted.
@@ -429,6 +523,10 @@ class PurposeMonitor:
                 and c.split(".")[0] in p.entities]
 
     def check(self, sql: str) -> PurposeSignals:
+        if self.policy.split_conditional and self.executor is not None and not self._splitting:
+            parts = _split_conditional(sql, self.policy.dialect)
+            if parts:
+                return self._check_parts(sql, parts)
         p, s = self.policy, PurposeSignals()
         q = analyze(sql, p)
         v = violations(q, self.spec, p)
