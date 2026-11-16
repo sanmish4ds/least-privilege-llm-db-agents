@@ -1,7 +1,7 @@
 """Probe: can COUNT queries that filter on the protected column recover one balance
 through the gateway's linear (non-strict) audit? Read-only; uses the repo's own policy.
 
-Run: python3 probe_count_filter.py /Users/sanjaymishra/cra-guardrails
+Run: python3 probe_count_filter.py <path-to-repository>
 """
 import sqlite3
 import sys

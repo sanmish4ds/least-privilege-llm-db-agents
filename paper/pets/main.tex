@@ -33,25 +33,8 @@
 
 \title[Session-Level Inference Control for LLM Agents]{Session-Level Inference Control for LLM Agents on Analytical Databases}
 
-\author{Sanjay Mishra}
-\orcid{0009-0006-7854-996X}
-\affiliation{%
-  \institution{Independent Researcher}
-  \city{Raleigh}
-  \state{NC}
-  \country{USA}}
-\email{sanmish4@icloud.com}
-
-\author{Divya Chukkapalli}
-\orcid{0009-0005-4691-3395}
-\affiliation{%
-  \institution{Independent Researcher}
-  \city{Raleigh}
-  \state{NC}
-  \country{USA}}
-\email{divya.95j@gmail.com}
-
-\renewcommand{\shortauthors}{Mishra and Chukkapalli}
+\author{Anonymous Author(s)}
+\renewcommand{\shortauthors}{Anon.}
 
 \begin{abstract}
 Agents built on large language models (LLMs) write SQL against analytical databases for analysts. Some data, such as customer balances, may be released only in aggregate, and analytical databases enforce this one query at a time, for example with a minimum group size. But answers combine: two averages whose groups differ by one customer give that customer's balance. Through the aggregation controls of Snowflake and BigQuery, four such attacks recovered every target's exact value. We present a \emph{session audit} in a gateway in front of the agent's SQL tool. It records which individuals each answer covered and refuses a query whose answer, combined with earlier ones, would single out fewer than a set number of people; other answers are returned exactly. Behind the gateway every attack we ran failed on Snowflake, BigQuery and PostgreSQL, including adaptive LLM attackers and a programmatic attacker that knows the rules, at the benign cost of a per-query minimum group size. On human-written BIRD questions, LLM agents lost no significant accuracy on the questions the gateway admits. On longer Spider~2.0 tasks a stronger agent solved a quarter fewer, because those tasks take ratios, clamps or rankings of totals over one or a few people.
@@ -708,7 +691,7 @@ This work involves no human subjects, so no ethics board review was required. Al
 \end{ethics}
 
 \begin{openscience}
-We will release the gateway, the experiment code, the session generators, the attacker and agent prompts, the cached LLM responses and all result files. For review, an anonymized copy is available at \url{[ANONYMOUS-LINK]}. BIRD and Spider~2.0 are not redistributed and must be obtained from their authors; the TPC-H-shaped data is regenerated from a fixed seed. Snowflake and BigQuery experiments need the reader's own accounts; the scripts read credentials from environment variables, and none are included.
+We will release the gateway, the experiment code, the session generators, the attacker and agent prompts, the cached LLM responses and all result files. For review, an anonymized copy is available at \url{https://anonymous.4open.science/r/least-privilege-llm-db-agents-F64C/}. BIRD and Spider~2.0 are not redistributed and must be obtained from their authors; the TPC-H-shaped data is regenerated from a fixed seed. Snowflake and BigQuery experiments need the reader's own accounts; the scripts read credentials from environment variables, and none are included.
 \end{openscience}
 
 \begin{ai}
