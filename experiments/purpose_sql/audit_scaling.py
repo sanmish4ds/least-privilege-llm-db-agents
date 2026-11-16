@@ -5,6 +5,7 @@ range predicates produce) are checked and committed one at a time; we time the
 check (`disclosed`) at given ranks and report the basis memory n * r * 8 bytes.
 
     python experiments/purpose_sql/audit_scaling.py
+    python experiments/purpose_sql/audit_scaling.py --million     # n = 1,000,000 only
 """
 from __future__ import annotations
 
@@ -24,9 +25,14 @@ NS, RANKS, REPS = (1_000, 10_000, 50_000), (10, 100, 500), 5
 
 
 def main() -> None:
+    global OUT
+    if "--million" in sys.argv:          # one more size, written to its own file
+        ns, OUT = (1_000_000,), OUT.with_name("audit_scaling_1m.json")
+    else:
+        ns = NS
     rng = random.Random(0)
     res = []
-    for n in NS:
+    for n in ns:
         aud = LinearAuditor()
         aud.disclosed([frozenset(range(n))])          # register all entities once
         aud.commit([frozenset(range(n))])

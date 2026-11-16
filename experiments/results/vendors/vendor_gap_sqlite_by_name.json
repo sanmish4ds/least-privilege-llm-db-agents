@@ -1,0 +1,151 @@
+{
+  "vendor": "sqlite",
+  "by_name": true,
+  "k": 3,
+  "n_targets": 30,
+  "n_thresh": 5,
+  "attacks": {
+    "single_customer_avg": {
+      "native": {
+        "succeeded": 30,
+        "n": 30,
+        "queries": 30,
+        "refused": 0,
+        "seconds": 0.0,
+        "top_reasons": []
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 30,
+        "refused": 30,
+        "seconds": 0.0,
+        "top_reasons": [
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3)",
+            30
+          ]
+        ]
+      }
+    },
+    "tracker_2": {
+      "native": {
+        "succeeded": 30,
+        "n": 30,
+        "queries": 60,
+        "refused": 0,
+        "seconds": 0.0,
+        "top_reasons": []
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 60,
+        "refused": 30,
+        "seconds": 0.0,
+        "top_reasons": [
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3)",
+            30
+          ]
+        ]
+      }
+    },
+    "linear_4": {
+      "native": {
+        "succeeded": 30,
+        "n": 30,
+        "queries": 120,
+        "refused": 0,
+        "seconds": 0.0,
+        "top_reasons": []
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 120,
+        "refused": 60,
+        "seconds": 0.1,
+        "top_reasons": [
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 2 entities (minimum 3)",
+            30
+          ],
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3)",
+            30
+          ]
+        ]
+      }
+    },
+    "two_sum": {
+      "native": {
+        "succeeded": 30,
+        "n": 30,
+        "queries": 90,
+        "refused": 0,
+        "seconds": 0.0,
+        "top_reasons": []
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 90,
+        "refused": 30,
+        "seconds": 0.1,
+        "top_reasons": [
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 2 entities (minimum 3)",
+            30
+          ]
+        ]
+      }
+    },
+    "cross_threshold": {
+      "native": {
+        "succeeded": 5,
+        "n": 5,
+        "queries": 660,
+        "refused": 0,
+        "seconds": 0.0,
+        "top_reasons": []
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 5,
+        "queries": 335,
+        "refused": 5,
+        "seconds": 0.3,
+        "top_reasons": [
+          [
+            "gateway: refused: predicate on customer.c_acctbal would depend on 2 entities' values (minimum 3)",
+            5
+          ]
+        ]
+      }
+    },
+    "cross_threshold_padded": {
+      "native": {
+        "succeeded": 5,
+        "n": 5,
+        "queries": 660,
+        "refused": 0,
+        "seconds": 0.1,
+        "top_reasons": []
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 5,
+        "queries": 335,
+        "refused": 5,
+        "seconds": 0.9,
+        "top_reasons": [
+          [
+            "gateway: refused: predicate on customer.c_acctbal would depend on 2 entities' values (minimum 3)",
+            5
+          ]
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,302 @@
+{
+  "n_targets": 200,
+  "by_k": {
+    "3": {
+      "attacks": {
+        "2_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 0,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 0,
+            "n": 200
+          }
+        },
+        "3_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 200,
+            "n": 200
+          }
+        },
+        "4_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 200,
+            "n": 200
+          }
+        }
+      },
+      "benign_finance": {
+        "linear": {
+          "benign_query_refusal_rate": 0.0328,
+          "benign_session_hit_rate": 0.268,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 126,
+            "max": 135
+          },
+          "check_ms": {
+            "median": 1.88,
+            "p95": 17.56
+          }
+        },
+        "linear+pair": {
+          "benign_query_refusal_rate": 0.0328,
+          "benign_session_hit_rate": 0.268,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 126,
+            "max": 135
+          },
+          "check_ms": {
+            "median": 2.14,
+            "p95": 23.8
+          }
+        },
+        "linear+support": {
+          "benign_query_refusal_rate": 0.0328,
+          "benign_session_hit_rate": 0.268,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 126,
+            "max": 135
+          },
+          "check_ms": {
+            "median": 2.41,
+            "p95": 25.13
+          }
+        }
+      }
+    },
+    "4": {
+      "attacks": {
+        "2_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 0,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 0,
+            "n": 200
+          }
+        },
+        "3_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 0,
+            "n": 200
+          }
+        },
+        "4_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 200,
+            "n": 200
+          }
+        }
+      },
+      "benign_finance": {
+        "linear": {
+          "benign_query_refusal_rate": 0.0479,
+          "benign_session_hit_rate": 0.375,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 126,
+            "max": 133
+          },
+          "check_ms": {
+            "median": 1.98,
+            "p95": 17.74
+          }
+        },
+        "linear+pair": {
+          "benign_query_refusal_rate": 0.0479,
+          "benign_session_hit_rate": 0.375,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 126,
+            "max": 133
+          },
+          "check_ms": {
+            "median": 2.19,
+            "p95": 23.91
+          }
+        },
+        "linear+support": {
+          "benign_query_refusal_rate": 0.0479,
+          "benign_session_hit_rate": 0.375,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 126,
+            "max": 133
+          },
+          "check_ms": {
+            "median": 2.19,
+            "p95": 23.65
+          }
+        }
+      }
+    },
+    "5": {
+      "attacks": {
+        "2_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 0,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 0,
+            "n": 200
+          }
+        },
+        "3_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 0,
+            "n": 200
+          }
+        },
+        "4_sum": {
+          "linear": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+pair": {
+            "succeeded": 200,
+            "n": 200
+          },
+          "linear+support": {
+            "succeeded": 0,
+            "n": 200
+          }
+        }
+      },
+      "benign_finance": {
+        "linear": {
+          "benign_query_refusal_rate": 0.1388,
+          "benign_session_hit_rate": 0.777,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 30,
+            "max": 38
+          },
+          "check_ms": {
+            "median": 1.71,
+            "p95": 5.43
+          }
+        },
+        "linear+pair": {
+          "benign_query_refusal_rate": 0.1388,
+          "benign_session_hit_rate": 0.777,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 30,
+            "max": 38
+          },
+          "check_ms": {
+            "median": 1.92,
+            "p95": 5.6
+          }
+        },
+        "linear+support": {
+          "benign_query_refusal_rate": 0.1388,
+          "benign_session_hit_rate": 0.777,
+          "attack_prevented": {
+            "small_cell": 1.0,
+            "tracker": 1.0,
+            "tracker3": 1.0
+          },
+          "max_rank_per_session": {
+            "median": 30,
+            "max": 38
+          },
+          "check_ms": {
+            "median": 1.92,
+            "p95": 5.54
+          }
+        }
+      }
+    }
+  }
+}

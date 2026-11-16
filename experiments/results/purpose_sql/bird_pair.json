@@ -1,0 +1,32 @@
+{
+  "financial": {
+    "n_gold_queries": 106,
+    "linear_split_pair": {
+      "query_refusal_rate": 0.1663,
+      "session_hit_rate": 0.82,
+      "single_query_refusals": {
+        "threshold": 5,
+        "aggregate": 2,
+        "rank": 5,
+        "opaque": 2,
+        "fanout": 2
+      },
+      "single_query_refused_total": 16
+    }
+  },
+  "debit_card_specializing": {
+    "n_gold_queries": 64,
+    "linear_split_pair": {
+      "query_refusal_rate": 0.3733,
+      "session_hit_rate": 0.995,
+      "single_query_refusals": {
+        "rank": 4,
+        "fanout": 3,
+        "aggregate": 13,
+        "threshold": 2,
+        "opaque": 2
+      },
+      "single_query_refused_total": 24
+    }
+  }
+}

@@ -2,7 +2,7 @@
 %%% Do NOT edit. File created by BibTeX with style
 %%% ACM-Reference-Format-Journals [18-Jan-2012].
 
-\begin{thebibliography}{33}
+\begin{thebibliography}{49}
 
 %%% ====================================================================
 %%% NOTE TO THE USER: you can override these defaults by providing
@@ -52,6 +52,19 @@
 \showDOI{\tempurl}
 
 
+\bibitem[\protect\citeauthoryear{Agrawal, Bayardo, Faloutsos, Kiernan, Rantzau,
+  and Srikant}{Agrawal et~al\mbox{.}}{2004}]%
+        {agrawal2004auditing}
+\bibfield{author}{\bibinfo{person}{Rakesh Agrawal}, \bibinfo{person}{Roberto
+  Bayardo}, \bibinfo{person}{Christos Faloutsos}, \bibinfo{person}{Jerry
+  Kiernan}, \bibinfo{person}{Ralf Rantzau}, {and} \bibinfo{person}{Ramakrishnan
+  Srikant}.} \bibinfo{year}{2004}\natexlab{}.
+\newblock \showarticletitle{Auditing Compliance with a {Hippocratic} Database}.
+  In \bibinfo{booktitle}{\emph{Proceedings of the 30th International Conference
+  on Very Large Data Bases (VLDB)}}. \bibinfo{pages}{516--527}.
+\newblock
+
+
 \bibitem[\protect\citeauthoryear{Agrawal, Kiernan, Srikant, and Xu}{Agrawal
   et~al\mbox{.}}{2002}]%
         {agrawal2002hippocratic}
@@ -66,6 +79,32 @@
 \urldef\tempurl%
 \url{https://doi.org/10.1016/b978-155860869-6/50021-4}
 \showDOI{\tempurl}
+
+
+\bibitem[\protect\citeauthoryear{{Amazon Web Services}}{{Amazon Web
+  Services}}{[n.d.]a}]%
+        {awsdp}
+\bibfield{author}{\bibinfo{person}{{Amazon Web Services}}.}
+  \bibinfo{year}{[n.d.]}\natexlab{a}.
+\newblock \bibinfo{title}{{AWS} Clean Rooms Differential Privacy}.
+\newblock
+  \bibinfo{howpublished}{\url{https://docs.aws.amazon.com/clean-rooms/latest/userguide/differential-privacy.html}}.
+\newblock
+\newblock
+\shownote{AWS Clean Rooms User Guide, accessed November 2026.}
+
+
+\bibitem[\protect\citeauthoryear{{Amazon Web Services}}{{Amazon Web
+  Services}}{[n.d.]b}]%
+        {awsminagg}
+\bibfield{author}{\bibinfo{person}{{Amazon Web Services}}.}
+  \bibinfo{year}{[n.d.]}\natexlab{b}.
+\newblock \bibinfo{title}{Minimum aggregation thresholds}.
+\newblock
+  \bibinfo{howpublished}{\url{https://docs.aws.amazon.com/clean-rooms/latest/userguide/custom-min-agg-thresholds.html}}.
+\newblock
+\newblock
+\shownote{AWS Clean Rooms User Guide, accessed November 2026.}
 
 
 \bibitem[\protect\citeauthoryear{Byun and Li}{Byun and Li}{2006}]%
@@ -253,6 +292,30 @@
 \shownote{In Proc. USENIX Security 2019.}
 
 
+\bibitem[\protect\citeauthoryear{{Google Cloud}}{{Google Cloud}}{[n.d.]a}]%
+        {bigqueryrules}
+\bibfield{author}{\bibinfo{person}{{Google Cloud}}.}
+  \bibinfo{year}{[n.d.]}\natexlab{a}.
+\newblock \bibinfo{title}{Restrict data access using analysis rules}.
+\newblock
+  \bibinfo{howpublished}{\url{https://docs.cloud.google.com/bigquery/docs/analysis-rules}}.
+\newblock
+\newblock
+\shownote{BigQuery documentation, accessed November 2026.}
+
+
+\bibitem[\protect\citeauthoryear{{Google Cloud}}{{Google Cloud}}{[n.d.]b}]%
+        {bigquerycleanrooms}
+\bibfield{author}{\bibinfo{person}{{Google Cloud}}.}
+  \bibinfo{year}{[n.d.]}\natexlab{b}.
+\newblock \bibinfo{title}{Share sensitive data with data clean rooms}.
+\newblock
+  \bibinfo{howpublished}{\url{https://docs.cloud.google.com/bigquery/docs/data-clean-rooms}}.
+\newblock
+\newblock
+\shownote{BigQuery documentation, accessed November 2026.}
+
+
 \bibitem[\protect\citeauthoryear{Greshake, Abdelnabi, Mishra, Endres, Holz, and
   Fritz}{Greshake et~al\mbox{.}}{2023}]%
         {greshake2023indirect}
@@ -303,6 +366,20 @@
 \showDOI{\tempurl}
 
 
+\bibitem[\protect\citeauthoryear{Kaushik and Ramamurthy}{Kaushik and
+  Ramamurthy}{2011}]%
+        {kaushik2011auditing}
+\bibfield{author}{\bibinfo{person}{Raghav Kaushik} {and}
+  \bibinfo{person}{Ravishankar Ramamurthy}.} \bibinfo{year}{2011}\natexlab{}.
+\newblock \showarticletitle{Efficient Auditing for Complex {SQL} Queries}. In
+  \bibinfo{booktitle}{\emph{Proceedings of the ACM SIGMOD International
+  Conference on Management of Data}}. \bibinfo{pages}{697--708}.
+\newblock
+\urldef\tempurl%
+\url{https://doi.org/10.1145/1989323.1989396}
+\showDOI{\tempurl}
+
+
 \bibitem[\protect\citeauthoryear{Kenthapadi, Mishra, and Nissim}{Kenthapadi
   et~al\mbox{.}}{2005}]%
         {kenthapadi2005simulatable}
@@ -335,6 +412,25 @@
 \showDOI{\tempurl}
 
 
+\bibitem[\protect\citeauthoryear{Lei, Chen, Ye, Cao, Shin, Su, Suo, Gao, Hu,
+  Yin, Zhong, Xiong, Sun, Liu, Wang, and Yu}{Lei et~al\mbox{.}}{2024}]%
+        {lei2024spider2}
+\bibfield{author}{\bibinfo{person}{Fangyu Lei}, \bibinfo{person}{Jixuan Chen},
+  \bibinfo{person}{Yuxiao Ye}, \bibinfo{person}{Ruisheng Cao},
+  \bibinfo{person}{Dongchan Shin}, \bibinfo{person}{Hongjin Su},
+  \bibinfo{person}{Zhaoqing Suo}, \bibinfo{person}{Hongcheng Gao},
+  \bibinfo{person}{Wenjing Hu}, \bibinfo{person}{Pengcheng Yin},
+  \bibinfo{person}{Victor Zhong}, \bibinfo{person}{Caiming Xiong},
+  \bibinfo{person}{Ruoxi Sun}, \bibinfo{person}{Qian Liu},
+  \bibinfo{person}{Sida Wang}, {and} \bibinfo{person}{Tao Yu}.}
+  \bibinfo{year}{2024}\natexlab{}.
+\newblock \bibinfo{title}{{Spider 2.0: Evaluating Language Models on Real-World
+  Enterprise Text-to-SQL Workflows}}.
+\newblock \bibinfo{howpublished}{arXiv:2411.07763}.
+\newblock
+\showeprint[arxiv]{2411.07763}~[cs.CL]
+
+
 \bibitem[\protect\citeauthoryear{Li, Hui, Qu, Yang, Li, Li, Wang, Qin, Cao,
   Geng, Huo, Zhou, Ma, Li, Chang, Huang, Cheng, and Li}{Li
   et~al\mbox{.}}{2023}]%
@@ -356,6 +452,90 @@
 \newblock
 \newblock
 \shownote{NeurIPS 2023 Datasets and Benchmarks Track.}
+
+
+\bibitem[\protect\citeauthoryear{Li, Wang, Wang, and Jajodia}{Li
+  et~al\mbox{.}}{2002}]%
+        {li2002interval}
+\bibfield{author}{\bibinfo{person}{Yingjiu Li}, \bibinfo{person}{Lingyu Wang},
+  \bibinfo{person}{X.~Sean Wang}, {and} \bibinfo{person}{Sushil Jajodia}.}
+  \bibinfo{year}{2002}\natexlab{}.
+\newblock \showarticletitle{Auditing Interval-Based Inference}. In
+  \bibinfo{booktitle}{\emph{Advanced Information Systems Engineering (CAiSE)}}
+  \emph{(\bibinfo{series}{Lecture Notes in Computer Science})},
+  Vol.~\bibinfo{volume}{2348}. \bibinfo{pages}{553--568}.
+\newblock
+\urldef\tempurl%
+\url{https://doi.org/10.1007/3-540-47961-9_38}
+\showDOI{\tempurl}
+
+
+\bibitem[\protect\citeauthoryear{{Microsoft}}{{Microsoft}}{[n.d.]}]%
+        {msddm}
+\bibfield{author}{\bibinfo{person}{{Microsoft}}.}
+  \bibinfo{year}{[n.d.]}\natexlab{}.
+\newblock \bibinfo{title}{Dynamic Data Masking}.
+\newblock
+  \bibinfo{howpublished}{\url{https://learn.microsoft.com/en-us/sql/relational-databases/security/dynamic-data-masking}}.
+\newblock
+\newblock
+\shownote{SQL Server documentation, accessed November 2026.}
+
+
+\bibitem[\protect\citeauthoryear{Motwani, Nabar, and Thomas}{Motwani
+  et~al\mbox{.}}{2008}]%
+        {motwani2008auditing}
+\bibfield{author}{\bibinfo{person}{Rajeev Motwani}, \bibinfo{person}{Shubha~U.
+  Nabar}, {and} \bibinfo{person}{Dilys Thomas}.}
+  \bibinfo{year}{2008}\natexlab{}.
+\newblock \showarticletitle{Auditing {SQL} Queries}. In
+  \bibinfo{booktitle}{\emph{Proceedings of the 24th International Conference on
+  Data Engineering (ICDE)}}. \bibinfo{pages}{287--296}.
+\newblock
+\urldef\tempurl%
+\url{https://doi.org/10.1109/ICDE.2008.4497437}
+\showDOI{\tempurl}
+
+
+\bibitem[\protect\citeauthoryear{Nabar, Kenthapadi, Mishra, and Motwani}{Nabar
+  et~al\mbox{.}}{2008}]%
+        {nabar2008survey}
+\bibfield{author}{\bibinfo{person}{Shubha~U. Nabar},
+  \bibinfo{person}{Krishnaram Kenthapadi}, \bibinfo{person}{Nina Mishra}, {and}
+  \bibinfo{person}{Rajeev Motwani}.} \bibinfo{year}{2008}\natexlab{}.
+\newblock \showarticletitle{A Survey of Query Auditing Techniques for Data
+  Privacy}.
+\newblock In \bibinfo{booktitle}{\emph{Privacy-Preserving Data Mining: Models
+  and Algorithms}}. \bibinfo{publisher}{Springer}, \bibinfo{pages}{415--431}.
+\newblock
+\urldef\tempurl%
+\url{https://doi.org/10.1007/978-0-387-70992-5_17}
+\showDOI{\tempurl}
+
+
+\bibitem[\protect\citeauthoryear{Nabar, Marthi, Kenthapadi, Mishra, and
+  Motwani}{Nabar et~al\mbox{.}}{2006}]%
+        {nabar2006robustness}
+\bibfield{author}{\bibinfo{person}{Shubha~U. Nabar}, \bibinfo{person}{Bhaskara
+  Marthi}, \bibinfo{person}{Krishnaram Kenthapadi}, \bibinfo{person}{Nina
+  Mishra}, {and} \bibinfo{person}{Rajeev Motwani}.}
+  \bibinfo{year}{2006}\natexlab{}.
+\newblock \showarticletitle{Towards Robustness in Query Auditing}. In
+  \bibinfo{booktitle}{\emph{Proceedings of the 32nd International Conference on
+  Very Large Data Bases (VLDB)}}. \bibinfo{pages}{151--162}.
+\newblock
+
+
+\bibitem[\protect\citeauthoryear{{Oracle}}{{Oracle}}{[n.d.]}]%
+        {oracledeepsec}
+\bibfield{author}{\bibinfo{person}{{Oracle}}.}
+  \bibinfo{year}{[n.d.]}\natexlab{}.
+\newblock \bibinfo{title}{Why Choose {Oracle} Deep Data Security}.
+\newblock
+  \bibinfo{howpublished}{\url{https://docs.oracle.com/en/database/oracle/oracle-database/26/ddscg/why-choose-oracle-deep-data-security.html}}.
+\newblock
+\newblock
+\shownote{Oracle AI Database 26ai documentation, accessed November 2026.}
 
 
 \bibitem[\protect\citeauthoryear{Pedro, Castro, Carreira, and Santos}{Pedro
@@ -444,6 +624,31 @@
 \newblock
 
 
+\bibitem[\protect\citeauthoryear{{Snowflake Inc.}}{{Snowflake Inc.}}{[n.d.]a}]%
+        {snowflakeagg}
+\bibfield{author}{\bibinfo{person}{{Snowflake Inc.}}}
+  \bibinfo{year}{[n.d.]}\natexlab{a}.
+\newblock \bibinfo{title}{Aggregation policies}.
+\newblock
+  \bibinfo{howpublished}{\url{https://docs.snowflake.com/en/user-guide/aggregation-policies}}.
+\newblock
+\newblock
+\shownote{Snowflake documentation, accessed November 2026.}
+
+
+\bibitem[\protect\citeauthoryear{{Snowflake Inc.}}{{Snowflake Inc.}}{[n.d.]b}]%
+        {snowflakedp}
+\bibfield{author}{\bibinfo{person}{{Snowflake Inc.}}}
+  \bibinfo{year}{[n.d.]}\natexlab{b}.
+\newblock \bibinfo{title}{Differential privacy in {Snowflake} Data Clean
+  Rooms}.
+\newblock
+  \bibinfo{howpublished}{\url{https://docs.snowflake.com/en/user-guide/cleanrooms/differential-privacy}}.
+\newblock
+\newblock
+\shownote{Snowflake documentation, accessed November 2026.}
+
+
 \bibitem[\protect\citeauthoryear{Surapani, Kakitapelli, Morampudi, and
   Padi}{Surapani et~al\mbox{.}}{2026}]%
         {authz2026agents}
@@ -469,6 +674,23 @@
 \newblock
 \urldef\tempurl%
 \url{https://doi.org/10.1142/s0218488502001648}
+\showDOI{\tempurl}
+
+
+\bibitem[\protect\citeauthoryear{Tillmann and Pfetsch}{Tillmann and
+  Pfetsch}{2014}]%
+        {tillmann2014complexity}
+\bibfield{author}{\bibinfo{person}{Andreas~M. Tillmann} {and}
+  \bibinfo{person}{Marc~E. Pfetsch}.} \bibinfo{year}{2014}\natexlab{}.
+\newblock \showarticletitle{The Computational Complexity of the Restricted
+  Isometry Property, the Nullspace Property, and Related Concepts in Compressed
+  Sensing}.
+\newblock \bibinfo{journal}{\emph{IEEE Transactions on Information Theory}}
+  \bibinfo{volume}{60}, \bibinfo{number}{2} (\bibinfo{year}{2014}),
+  \bibinfo{pages}{1248--1259}.
+\newblock
+\urldef\tempurl%
+\url{https://doi.org/10.1109/TIT.2013.2290112}
 \showDOI{\tempurl}
 
 

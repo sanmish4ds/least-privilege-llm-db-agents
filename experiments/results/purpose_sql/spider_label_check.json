@@ -1,0 +1,15 @@
+{
+ "n": 60,
+ "agree": 59,
+ "kappa": 0.946,
+ "entity_ours": 12,
+ "entity_blind": 11,
+ "disagreements": [
+  "local055"
+ ],
+ "protected_gaps": {
+  "chinook": "disagree: per-customer spend on artists (local054/055) comes from invoice_items unitprice*quantity, which is not listed",
+  "education_business": "disagree: the DB also holds per-sales-rep web sales amounts (local114) and a salary dataset (local253) not covered by the university columns",
+  "AdventureWorks": "disagree: per-salesperson annual sales (local141) come from sales order totals by salesperson, not listed"
+ }
+}

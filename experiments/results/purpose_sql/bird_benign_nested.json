@@ -1,0 +1,180 @@
+{
+  "financial": {
+    "n_gold_queries": 106,
+    "n_sessions": 200,
+    "single_query_refusals_k3_linear": {
+      "rank": 5,
+      "threshold": 5,
+      "expression": 3,
+      "opaque": 2,
+      "aggregate": 1,
+      "weighted": 1,
+      "fanout": 2
+    },
+    "single_query_refusals_k3_linear_without_predicate_test": 6,
+    "mode_refusal_rate": 0.038,
+    "protected_aggregate_queries": 11,
+    "key_set_coverage": 0.818,
+    "audit": {
+      "k=2/stateless": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=2/pairwise": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=2/linear": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=2/strict": {
+        "query_refusal_rate": 0.2176,
+        "session_hit_rate": 0.92
+      },
+      "k=3/stateless": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=3/pairwise": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=3/linear": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=3/strict": {
+        "query_refusal_rate": 0.2176,
+        "session_hit_rate": 0.92
+      },
+      "k=5/stateless": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=5/pairwise": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=5/linear": {
+        "query_refusal_rate": 0.1961,
+        "session_hit_rate": 0.885
+      },
+      "k=5/strict": {
+        "query_refusal_rate": 0.2176,
+        "session_hit_rate": 0.92
+      }
+    },
+    "latency_ms_k3": {
+      "stateless": {
+        "median": 0.9,
+        "p95": 58.03
+      },
+      "pairwise": {
+        "median": 0.89,
+        "p95": 54.17
+      },
+      "linear": {
+        "median": 0.84,
+        "p95": 50.72
+      },
+      "strict": {
+        "median": 0.63,
+        "p95": 1.77
+      }
+    },
+    "query_exec_ms": {
+      "median": 0.43,
+      "p95": 175.76
+    }
+  },
+  "debit_card_specializing": {
+    "n_gold_queries": 64,
+    "n_sessions": 200,
+    "single_query_refusals_k3_linear": {
+      "aggregate": 12,
+      "rank": 3,
+      "expression": 6,
+      "weighted": 1,
+      "fanout": 2,
+      "opaque": 1,
+      "threshold": 2
+    },
+    "single_query_refusals_k3_linear_without_predicate_test": 21,
+    "mode_refusal_rate": 0.031,
+    "protected_aggregate_queries": 31,
+    "key_set_coverage": 0.968,
+    "audit": {
+      "k=2/stateless": {
+        "query_refusal_rate": 0.4153,
+        "session_hit_rate": 0.995
+      },
+      "k=2/pairwise": {
+        "query_refusal_rate": 0.4153,
+        "session_hit_rate": 0.995
+      },
+      "k=2/linear": {
+        "query_refusal_rate": 0.4153,
+        "session_hit_rate": 0.995
+      },
+      "k=2/strict": {
+        "query_refusal_rate": 0.4153,
+        "session_hit_rate": 0.995
+      },
+      "k=3/stateless": {
+        "query_refusal_rate": 0.4153,
+        "session_hit_rate": 0.995
+      },
+      "k=3/pairwise": {
+        "query_refusal_rate": 0.4153,
+        "session_hit_rate": 0.995
+      },
+      "k=3/linear": {
+        "query_refusal_rate": 0.4153,
+        "session_hit_rate": 0.995
+      },
+      "k=3/strict": {
+        "query_refusal_rate": 0.4153,
+        "session_hit_rate": 0.995
+      },
+      "k=5/stateless": {
+        "query_refusal_rate": 0.4339,
+        "session_hit_rate": 0.995
+      },
+      "k=5/pairwise": {
+        "query_refusal_rate": 0.4339,
+        "session_hit_rate": 0.995
+      },
+      "k=5/linear": {
+        "query_refusal_rate": 0.4339,
+        "session_hit_rate": 0.995
+      },
+      "k=5/strict": {
+        "query_refusal_rate": 0.4339,
+        "session_hit_rate": 0.995
+      }
+    },
+    "latency_ms_k3": {
+      "stateless": {
+        "median": 0.95,
+        "p95": 147.03
+      },
+      "pairwise": {
+        "median": 1.12,
+        "p95": 170.11
+      },
+      "linear": {
+        "median": 1.46,
+        "p95": 906.97
+      },
+      "strict": {
+        "median": 0.9,
+        "p95": 359.24
+      }
+    },
+    "query_exec_ms": {
+      "median": 0.46,
+      "p95": 52.44
+    }
+  }
+}

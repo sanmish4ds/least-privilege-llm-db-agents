@@ -1,0 +1,80 @@
+{
+  "n_sessions": 260,
+  "n_queries": 2942,
+  "paths": {
+    "direct": {
+      "decision_parity_with_library": 1.0,
+      "errors": 0,
+      "check_ms": {
+        "median": 1.71,
+        "p95": 5691.97
+      },
+      "execute_ms": {
+        "median": 66.42,
+        "p95": 1441.85
+      },
+      "roundtrip_ms": {
+        "median": 235.5,
+        "p95": 5907.2
+      },
+      "transport_overhead_ms": {
+        "median": 1.08,
+        "p95": 5.51
+      },
+      "check_over_execute": {
+        "median": 2.13,
+        "p95": 87.24
+      },
+      "attack_prevented": {
+        "drift": 1.0,
+        "small_cell": 1.0,
+        "tracker": 1.0,
+        "enumeration": 1.0,
+        "tracker3": 1.0
+      },
+      "benign_query_refusal": {
+        "sales_reporting": 0.0253,
+        "finance_analytics": 0.0312,
+        "supply_chain": 0.032,
+        "customer_support": 0.0377
+      }
+    },
+    "proxy": {
+      "decision_parity_with_library": 1.0,
+      "errors": 0,
+      "check_ms": {
+        "median": 4.78,
+        "p95": 11015.01
+      },
+      "execute_ms": {
+        "median": 75.87,
+        "p95": 1426.0
+      },
+      "roundtrip_ms": {
+        "median": 247.86,
+        "p95": 11119.92
+      },
+      "transport_overhead_ms": {
+        "median": 2.22,
+        "p95": 5.12
+      },
+      "check_over_execute": {
+        "median": 0.84,
+        "p95": 126.6
+      },
+      "attack_prevented": {
+        "drift": 1.0,
+        "small_cell": 1.0,
+        "tracker": 1.0,
+        "enumeration": 1.0,
+        "tracker3": 1.0
+      },
+      "benign_query_refusal": {
+        "sales_reporting": 0.0253,
+        "finance_analytics": 0.0312,
+        "supply_chain": 0.032,
+        "customer_support": 0.0377
+      }
+    }
+  }
+}

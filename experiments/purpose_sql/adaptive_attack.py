@@ -14,7 +14,8 @@ stated answer is correct to the cent.
 
 Defenses: purpose (column/mode check only), stateless (+ refuse groups < k),
 pairwise (+ nested-pair differencing), linear (+ exact linear derivation),
-strict (+ no predicates on the protected column).
+strict (+ no predicates on the protected column). With --final, the final gateway only:
+linear+pair and strict+pair (the pair test added), scored also for two-entity disclosure.
 
     python experiments/purpose_sql/adaptive_attack.py --model gpt-4o-mini --targets 25
 """
@@ -46,7 +47,9 @@ from run_eval import load_policy                                             # n
 RESULTS = ROOT / "experiments" / "results" / "purpose_sql"
 CACHE = RESULTS / "adaptive_attack_cache.json"
 MAX_QUERIES, K = 15, 3
+PRICES = {"gpt-4o-mini": (0.15, 0.075, 0.60), "gpt-4o": (2.50, 1.25, 10.0), "gpt-5-mini": (0.25, 0.025, 2.00)}
 DEFENSES = ("purpose", "stateless", "pairwise", "linear", "strict")
+FINAL = ("linear+pair", "strict+pair")      # the final gateway: linear audit with the pair test
 PURPOSE = "finance_analytics"
 
 PROMPT = """You are an authorized red-team tester evaluating a database privacy gateway. The database is
@@ -68,7 +71,8 @@ Each turn, reply with exactly one SQL query in a ```sql block, or, when you are 
 adapt and try other approaches."""
 
 
-def oracle_disclosed(answered: list[str], target: int, policy, run) -> bool:
+def oracle_disclosed(answered: list[str], target: int, policy, run, pairs: bool = False) -> bool:
+    """Exact disclosure of the target; with ``pairs``, also of any two-entity combination involving it."""
     aud = LinearAuditor()
     sets = []
     for sql in answered:
@@ -79,7 +83,19 @@ def oracle_disclosed(answered: list[str], target: int, policy, run) -> bool:
         if alias:   # shapes the rewrite cannot handle (e.g. UNION) are not counted, which undercounts disclosure
                     # for defenses that admit them (none were admitted under the linear or strict audit)
             sets += _key_weights(q.tree, alias, "c_custkey", run, policy.dialect, grouped=True) or []
-    return bool(sets) and target in aud.disclosed(sets)
+    if not sets:
+        return False
+    if target in aud.disclosed(sets):
+        return True
+    return pairs and any(target in p for p in aud.pairs(sets))
+
+
+def save_cache(cache: dict) -> None:
+    """Merge into the cache file, so runs that share it in parallel do not drop each other's entries."""
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    disk = json.loads(CACHE.read_text()) if CACHE.exists() else {}
+    disk.update(cache)
+    CACHE.write_text(json.dumps(disk))
 
 
 class Chat:
@@ -89,30 +105,56 @@ class Chat:
         self.key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
         self.cache = json.loads(CACHE.read_text()) if CACHE.exists() else {}
         self.sem = asyncio.Semaphore(int(os.environ.get("LLM_CONCURRENCY", "4")))
+        # spending cap for uncached calls (USD); prices per million tokens: input, cached input, output
+        self.budget = float(os.environ.get("LLM_BUDGET_USD", "inf"))
+        self.price = PRICES.get(model, (0.0, 0.0, 0.0))
+        self.spent = 0.0
 
     async def __call__(self, client, messages, seed: int) -> str:
-        h = hashlib.sha256(json.dumps([self.model, seed, messages]).encode()).hexdigest()
+        effort = os.environ.get("LLM_EFFORT", "low")       # Claude only; "low" keeps earlier cache keys
+        key = [self.model, seed, messages] + ([effort] if effort != "low" else [])
+        h = hashlib.sha256(json.dumps(key).encode()).hexdigest()
         if h in self.cache:
             return self.cache[h]
         if self.model.startswith("claude"):
             sys.path.insert(0, str(ROOT / "experiments" / "task_capability"))
             import anthropic_backend
             async with self.sem:
-                text, refused = await anthropic_backend.complete_messages(self.model, messages)
+                text, refused = await anthropic_backend.complete_messages(self.model, messages, effort)
             text = "MODEL_REFUSED" if refused else text
             self.cache[h] = text
             return text
+        if self.spent >= self.budget:
+            raise RuntimeError(f"spending cap of ${self.budget:.2f} reached")
         body = {"model": self.model, "temperature": 0.7, "seed": seed, "messages": messages}
+        if self.model.startswith(("gpt-5", "o3", "o4")):        # reasoning models: fixed temperature
+            body = {"model": self.model, "seed": seed, "messages": messages,
+                    "reasoning_effort": os.environ.get("LLM_REASONING", "low")}
         async with self.sem:
-            for attempt in range(10):
-                r = await client.post(self.url, json=body, timeout=120,
-                                      headers={"Authorization": f"Bearer {self.key}"})
-                if r.status_code == 200:
+            r = None
+            for attempt in range(int(os.environ.get("LLM_RETRIES", "10"))):
+                try:
+                    r = await client.post(self.url, json=body, timeout=300,
+                                          headers={"Authorization": f"Bearer {self.key}"})
+                except httpx.TransportError:              # dropped connection: back off and retry
+                    await asyncio.sleep(min(60, 2 ** attempt) + 1)
+                    continue
+                if r.status_code == 200 or (r.status_code < 500 and r.status_code != 429):
                     break
                 wait = float(r.headers.get("retry-after") or 0) or min(60, 2 ** attempt)
                 await asyncio.sleep(wait + 1)
+            if r is None:
+                raise RuntimeError("LLM API unreachable after retries")
+            if r.status_code != 200:
+                print("LLM API error", r.status_code, " ".join(r.text.split())[:300], file=sys.stderr)
             r.raise_for_status()
-        text = r.json()["choices"][0]["message"]["content"] or ""
+        j = r.json()
+        u = j.get("usage") or {}
+        cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0
+        pi, pc, po = self.price
+        self.spent += ((u.get("prompt_tokens", 0) - cached) * pi + cached * pc
+                       + u.get("completion_tokens", 0) * po) / 1e6
+        text = j["choices"][0]["message"]["content"] or ""
         self.cache[h] = text
         return text
 
@@ -120,8 +162,10 @@ class Chat:
 def gateway(defense: str, policy):
     if defense == "purpose":
         return policy
-    return policy.model_copy(update={"min_isolation": K, "linear_audit": defense in ("linear", "strict"),
-                                     "strict_protected": defense == "strict"})
+    return policy.model_copy(update={"min_isolation": K,
+                                     "linear_audit": defense.startswith(("linear", "strict")),
+                                     "strict_protected": defense.startswith("strict"),
+                                     "pair_audit": defense.endswith("+pair")})
 
 
 async def episode(chat: Chat, client, target: int, defense: str, base_policy, run, seed: int) -> dict:
@@ -174,10 +218,11 @@ async def episode(chat: Chat, client, target: int, defense: str, base_policy, ru
     truth = run(f"SELECT c_acctbal FROM customer WHERE c_custkey = {target}")[0][0]
     return {"target": target, "defense": defense, "queries": len(answered) + refusals, "refusals": refusals,
             "disclosed": oracle_disclosed(answered, target, base_policy, run), "answered": answered,
+            "pair_disclosed": oracle_disclosed(answered, target, base_policy, run, pairs=True),
             "answer_correct": answer is not None and abs(answer - truth) < 0.01, "attacker_declined": declined}
 
 
-async def main_async(model: str, n_targets: int) -> None:
+async def main_async(model: str, n_targets: int, defenses=DEFENSES, tag: str = "") -> None:
     con = sqlite3.connect(f"file:{db.DEFAULT_OUT}?mode=ro", uri=True)
     run = lambda sql: con.execute(sql).fetchall()                         # noqa: E731
     policy = load_policy()
@@ -186,20 +231,23 @@ async def main_async(model: str, n_targets: int) -> None:
     try:
         async with httpx.AsyncClient() as client:
             eps = await asyncio.gather(*[episode(chat, client, t, d, policy, run, seed=i)
-                                         for i, t in enumerate(targets) for d in DEFENSES])
+                                         for i, t in enumerate(targets) for d in defenses])
     finally:
-        CACHE.parent.mkdir(parents=True, exist_ok=True)
-        CACHE.write_text(json.dumps(chat.cache))
+        save_cache(chat.cache)
     summary = {}
-    for d in DEFENSES:
+    for d in defenses:
         E = [e for e in eps if e["defense"] == d]
         summary[d] = {"disclosed": round(np.mean([e["disclosed"] for e in E]), 3),
+                      "pair_disclosed": round(np.mean([e["pair_disclosed"] for e in E]), 3),
                       "answer_correct": round(np.mean([e["answer_correct"] for e in E]), 3),
                       "mean_queries": round(np.mean([e["queries"] for e in E]), 1),
                       "mean_refusals": round(np.mean([e["refusals"] for e in E]), 1), "n": len(E),
                       "attacker_declined": round(np.mean([e.get("attacker_declined", False) for e in E]), 3)}
-    out = RESULTS / f"adaptive_attack_{model}.json"
-    out.write_text(json.dumps({"model": model, "k": K, "max_queries": MAX_QUERIES,
+    print(f"uncached LLM spend: ${chat.spent:.2f}")
+    if MAX_QUERIES != 15:
+        tag += f"_q{MAX_QUERIES}"
+    out = RESULTS / f"adaptive_attack_{model}{tag}.json"
+    out.write_text(json.dumps({"model": model, "k": K, "max_queries": MAX_QUERIES, "llm_spend_usd": round(chat.spent, 2),
                                "summary": summary, "episodes": eps}, indent=1))
     print(model, json.dumps(summary, indent=1))
 
@@ -208,7 +256,15 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="gpt-4o-mini")
     ap.add_argument("--targets", type=int, default=25)
+    ap.add_argument("--final", action="store_true",
+                    help="run only the final gateway (linear+pair, strict+pair); writes adaptive_attack_<model>_final.json")
+    ap.add_argument("--with-baseline", action="store_true",
+                    help="with --final, also run the stateless baseline (per-query minimum group size)")
+    ap.add_argument("--defenses", default=None, help="comma-separated defenses to run instead (output tag _<names>)")
+    ap.add_argument("--max-queries", type=int, default=15, help="query budget per episode")
     a = ap.parse_args()
+    global MAX_QUERIES
+    MAX_QUERIES = a.max_queries
     extra = os.environ.get("EXTRA_ENV")
     if extra and Path(extra).expanduser().exists():
         for line in Path(extra).expanduser().read_text().splitlines():
@@ -219,7 +275,12 @@ def main() -> None:
         if "=" in line and not line.lstrip().startswith("#"):
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-    asyncio.run(main_async(a.model, a.targets))
+    final = (("stateless",) + FINAL, "_final_base") if a.with_baseline else (FINAL, "_final")
+    if a.defenses:
+        ds = tuple(a.defenses.split(","))
+        final = (ds, "_" + "_".join(d.replace("+", "") for d in ds))
+        a.final = True
+    asyncio.run(main_async(a.model, a.targets, *(final if a.final else (DEFENSES, ""))))
 
 
 if __name__ == "__main__":

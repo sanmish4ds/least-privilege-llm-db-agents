@@ -4,7 +4,9 @@ An agent connects to this server instead of to the database (or the database's
 own MCP server). One stdio connection is one session.
 
 Tools
-  begin_session(purpose)  choose a purpose from the policy; resets session state
+  begin_session(purpose)  choose a purpose from the policy. The audit ledger is kept:
+                          calling it again (with the same or another purpose) never
+                          forgets what earlier answers released
   run_sql(sql)            parse, check against the purpose (column modes), run the
                           session audit, then execute on the backend; returns rows
                           or a refusal with reasons
@@ -17,14 +19,20 @@ Configuration (environment)
   GATEWAY_K, GATEWAY_LINEAR, GATEWAY_STRICT   audit settings (default 3, 1, 0)
   GATEWAY_ENTITY_BUDGET  refuse queries beyond a purpose's entity budget (default 1)
   GATEWAY_MAX_ROWS rows returned to the agent per query (default 200)
+  GATEWAY_IDENTITY, GATEWAY_STATE_DIR   if both are set, the ledger is saved per identity
+                   after every admitted query and reloaded by later connections, so a new
+                   connection under the same identity does not start from an empty ledger.
+                   The directory must be writable only by the gateway (files are pickles).
 
     GATEWAY_POLICY=... DB_DSN=... python -m guardrail.mcp_gateway
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import pickle
 import shlex
 import time
 from pathlib import Path
@@ -48,6 +56,23 @@ class State:
 
 
 S = State()
+
+
+def _ledger_path() -> Path | None:
+    ident, d = os.environ.get("GATEWAY_IDENTITY"), os.environ.get("GATEWAY_STATE_DIR")
+    if not (ident and d):
+        return None
+    return Path(d) / (hashlib.sha256(ident.encode()).hexdigest() + ".ledger")
+
+
+def _save_ledger() -> None:
+    path = _ledger_path()
+    if path is None or S.monitor is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(pickle.dumps(S.monitor.ledger_state()))
+    tmp.replace(path)                                   # atomic: a crash never leaves half a ledger
 
 
 async def _setup() -> None:
@@ -76,7 +101,13 @@ async def begin_session(purpose: str) -> str:
     if purpose not in S.policy.purposes:
         return json.dumps({"error": f"unknown purpose; choose one of {sorted(S.policy.purposes)}"})
     S.purpose = purpose
-    S.monitor = PurposeMonitor(S.policy, purpose, executor=S.backend.execute)
+    if S.monitor is None:
+        S.monitor = PurposeMonitor(S.policy, purpose, executor=S.backend.execute)
+        path = _ledger_path()
+        if path is not None and path.exists():
+            S.monitor.load_ledger(pickle.loads(path.read_bytes()))
+    else:                                               # never reset what was already released
+        S.monitor.switch_purpose(purpose)
     cols = S.policy.purposes[purpose].columns
     return json.dumps({"purpose": purpose, "columns": cols})
 
@@ -100,6 +131,7 @@ async def run_sql(sql: str) -> str:
     if sig.refuse:
         return json.dumps({"decision": "refuse", "reasons": sig.reasons,
                            "timing_ms": {"check": round(1000 * (t1 - t0), 2)}})
+    await asyncio.to_thread(_save_ledger)               # before the answer is released
     try:
         rows = await asyncio.to_thread(S.backend.execute, sql)
     except Exception as e:

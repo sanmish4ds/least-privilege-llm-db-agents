@@ -26,3 +26,24 @@ paper/pvldb/main.fls
 paper/pvldb/main.fdb_latexmk
 paper/pvldb/main.blg
 .DS_Store
+paper/pvldb/overleaf/project/
+paper/pvldb/overleaf/clean_build.log
+data/external/
+# LaTeX build products in the journal/conference versions
+paper/*/*.aux
+paper/*/*.log
+paper/*/*.fls
+paper/*/*.fdb_latexmk
+paper/*/*.blg
+paper/*/*.out
+paper/*/*.spl
+paper/*/comment.cut
+paper/*/overleaf/project/
+paper/*/overleaf/*.log
+paper/cose/main.pdf
+paper/tdsc/main.pdf
+paper/tdsc/supplement.pdf
+paper/pets/main.pdf
+paper/cose/*.bbl
+paper/tdsc/*.bbl
+paper/pets/*.bbl

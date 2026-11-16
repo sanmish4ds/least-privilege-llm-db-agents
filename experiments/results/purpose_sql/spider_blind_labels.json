@@ -1,0 +1,257 @@
+{
+ "local002": {
+  "label": "other",
+  "reason": "Aggregate daily toy sales forecast; no individual values."
+ },
+ "local003": {
+  "label": "other",
+  "reason": "Per-customer averages are summarized per RFM segment."
+ },
+ "local004": {
+  "label": "entity",
+  "reason": "Reports average payment per order for the 3 top customers."
+ },
+ "local028": {
+  "label": "other",
+  "reason": "Monthly order counts only."
+ },
+ "local031": {
+  "label": "other",
+  "reason": "Monthly order counts only."
+ },
+ "local029": {
+  "label": "entity",
+  "reason": "Reports average payment value for each of 3 named customers."
+ },
+ "local030": {
+  "label": "other",
+  "reason": "City-level payment totals averaged over five cities."
+ },
+ "local032": {
+  "label": "other",
+  "reason": "Seller values come from price/freight, not protected payment values."
+ },
+ "local034": {
+  "label": "other",
+  "reason": "Payment counts per category, no protected values per person."
+ },
+ "local037": {
+  "label": "other",
+  "reason": "Payment counts per category."
+ },
+ "local035": {
+  "label": "other",
+  "reason": "Geolocation distances; no protected values."
+ },
+ "local038": {
+  "label": "other",
+  "reason": "Actor film counts; no protected values."
+ },
+ "local039": {
+  "label": "other",
+  "reason": "Rental hours per category; no protected values."
+ },
+ "local054": {
+  "label": "entity",
+  "reason": "Lists individual customers with the amounts they spent."
+ },
+ "local055": {
+  "label": "other",
+  "reason": "Only the difference of two averages over customer groups is returned."
+ },
+ "local198": {
+  "label": "other",
+  "reason": "Median of country-level sales totals."
+ },
+ "local056": {
+  "label": "entity",
+  "reason": "Identifies the single customer ranked by a payment-derived value."
+ },
+ "local058": {
+  "label": "other",
+  "reason": "Hardware product counts; no protected values."
+ },
+ "local059": {
+  "label": "other",
+  "reason": "Product quantities per division; not per person."
+ },
+ "local060": {
+  "label": "other",
+  "reason": "Product sales shares within cities."
+ },
+ "local063": {
+  "label": "other",
+  "reason": "Product sales shares within cities."
+ },
+ "local061": {
+  "label": "other",
+  "reason": "Monthly projected sales for a country."
+ },
+ "local050": {
+  "label": "other",
+  "reason": "Median of country-level monthly projections."
+ },
+ "local062": {
+  "label": "entity",
+  "reason": "Bucket min/max total profit are individual customers' values."
+ },
+ "local067": {
+  "label": "entity",
+  "reason": "Tier highest/lowest profits are individual customers' values."
+ },
+ "local074": {
+  "label": "entity",
+  "reason": "Per-customer monthly closing balances."
+ },
+ "local064": {
+  "label": "other",
+  "reason": "Averages across all customers per month."
+ },
+ "local297": {
+  "label": "other",
+  "reason": "Percentage of customers; no individual values."
+ },
+ "local298": {
+  "label": "other",
+  "reason": "Monthly totals over all users."
+ },
+ "local299": {
+  "label": "other",
+  "reason": "Monthly sums across all customers."
+ },
+ "local300": {
+  "label": "other",
+  "reason": "Monthly sums across all customers."
+ },
+ "local075": {
+  "label": "other",
+  "reason": "Product event counts; no protected values."
+ },
+ "local077": {
+  "label": "other",
+  "reason": "Interest composition metrics; no protected values."
+ },
+ "local078": {
+  "label": "other",
+  "reason": "Interest composition values; no protected values."
+ },
+ "local114": {
+  "label": "other",
+  "reason": "Rep sales amounts are not in the listed protected university columns (see protected review)."
+ },
+ "local130": {
+  "label": "entity",
+  "reason": "Lists each student with a grade-derived quintile."
+ },
+ "local131": {
+  "label": "other",
+  "reason": "Style preference counts; no protected values."
+ },
+ "local133": {
+  "label": "other",
+  "reason": "Style weighted scores; no protected values."
+ },
+ "local132": {
+  "label": "other",
+  "reason": "Entertainer-customer style pairs; no protected values."
+ },
+ "local141": {
+  "label": "entity",
+  "reason": "Per-salesperson yearly sales minus quota."
+ },
+ "local156": {
+  "label": "other",
+  "reason": "Region-level Bitcoin price aggregates."
+ },
+ "local157": {
+  "label": "other",
+  "reason": "Ticker volume changes; no protected values."
+ },
+ "local163": {
+  "label": "entity",
+  "reason": "Lists individual faculty members with their salaries."
+ },
+ "local193": {
+  "label": "other",
+  "reason": "Averages of LTV metrics over all customers."
+ },
+ "local194": {
+  "label": "other",
+  "reason": "Film revenue is aggregated over many customers per film."
+ },
+ "local195": {
+  "label": "other",
+  "reason": "Percentage of customers; no individual values."
+ },
+ "local196": {
+  "label": "other",
+  "reason": "Averages per rating category."
+ },
+ "local197": {
+  "label": "entity",
+  "reason": "Reports one customer's month-over-month payment change."
+ },
+ "local199": {
+  "label": "other",
+  "reason": "Rental counts per store/month."
+ },
+ "local253": {
+  "label": "other",
+  "reason": "Company-level average salaries, not individual values."
+ },
+ "local284": {
+  "label": "other",
+  "reason": "Item loss rate summary; no protected values."
+ },
+ "local285": {
+  "label": "other",
+  "reason": "Category-year price aggregates; no protected values."
+ },
+ "local286": {
+  "label": "other",
+  "reason": "Seller-level aggregates over many orders; not protected payment per person."
+ },
+ "local301": {
+  "label": "other",
+  "reason": "Weekly total sales changes."
+ },
+ "local302": {
+  "label": "other",
+  "reason": "Attribute-level sales changes."
+ },
+ "local329": {
+  "label": "other",
+  "reason": "Session counts."
+ },
+ "local330": {
+  "label": "other",
+  "reason": "Session counts per page."
+ },
+ "local331": {
+  "label": "other",
+  "reason": "Page visit counts."
+ },
+ "local358": {
+  "label": "other",
+  "reason": "User counts per age group."
+ },
+ "local360": {
+  "label": "other",
+  "reason": "Session paths; no protected amounts."
+ },
+ "_protected_review": {
+  "E_commerce": "agree",
+  "Brazilian_E_Commerce": "agree",
+  "Pagila": "agree",
+  "chinook": "disagree: per-customer spend on artists (local054/055) comes from invoice_items unitprice*quantity, which is not listed",
+  "sqlite-sakila": "agree",
+  "education_business": "disagree: the DB also holds per-sales-rep web sales amounts (local114) and a salary dataset (local253) not covered by the university columns",
+  "complex_oracle": "agree",
+  "bank_sales_trading": "agree",
+  "school_scheduling": "agree",
+  "EntertainmentAgency": "agree",
+  "AdventureWorks": "disagree: per-salesperson annual sales (local141) come from sales order totals by salesperson, not listed",
+  "electronic_sales": "agree",
+  "log": "agree"
+ }
+}

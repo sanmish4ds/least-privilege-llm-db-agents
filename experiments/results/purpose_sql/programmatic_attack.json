@@ -1,0 +1,120 @@
+{
+  "k": 3,
+  "n_targets": 200,
+  "n_targets_cross_thresh": 50,
+  "attacks": {
+    "two_sum": {
+      "linear": {
+        "succeeded": 200,
+        "n": 200,
+        "mean_queries": 3.0,
+        "mean_refusals": 0.0
+      },
+      "linear+pair": {
+        "succeeded": 0,
+        "n": 200,
+        "mean_queries": 3.0,
+        "mean_refusals": 1.0
+      },
+      "strict": {
+        "succeeded": 200,
+        "n": 200,
+        "mean_queries": 3.0,
+        "mean_refusals": 0.0
+      }
+    },
+    "swap_diff": {
+      "linear": {
+        "succeeded": 200,
+        "n": 200,
+        "mean_queries": 2.0,
+        "mean_refusals": 0.0
+      },
+      "linear+pair": {
+        "succeeded": 0,
+        "n": 200,
+        "mean_queries": 2.0,
+        "mean_refusals": 1.0
+      },
+      "strict": {
+        "succeeded": 200,
+        "n": 200,
+        "mean_queries": 2.0,
+        "mean_refusals": 0.0
+      }
+    },
+    "cross_thresh": {
+      "linear": {
+        "succeeded": 50,
+        "n": 50,
+        "mean_queries": 132.0,
+        "mean_refusals": 0.0
+      },
+      "linear+pair": {
+        "succeeded": 0,
+        "n": 50,
+        "mean_queries": 67.0,
+        "mean_refusals": 1.0
+      },
+      "strict": {
+        "succeeded": 0,
+        "n": 50,
+        "mean_queries": 1.0,
+        "mean_refusals": 1.0
+      }
+    }
+  },
+  "benign_finance": {
+    "linear": {
+      "benign_query_refusal_rate": 0.0328,
+      "benign_session_hit_rate": 0.268,
+      "attack_prevented": {
+        "small_cell": 1.0,
+        "tracker": 1.0,
+        "tracker3": 1.0
+      },
+      "max_rank_per_session": {
+        "median": 126,
+        "max": 135
+      },
+      "check_ms": {
+        "median": 1.93,
+        "p95": 17.84
+      }
+    },
+    "linear+pair": {
+      "benign_query_refusal_rate": 0.0328,
+      "benign_session_hit_rate": 0.268,
+      "attack_prevented": {
+        "small_cell": 1.0,
+        "tracker": 1.0,
+        "tracker3": 1.0
+      },
+      "max_rank_per_session": {
+        "median": 126,
+        "max": 135
+      },
+      "check_ms": {
+        "median": 2.22,
+        "p95": 24.21
+      }
+    },
+    "strict": {
+      "benign_query_refusal_rate": 0.2558,
+      "benign_session_hit_rate": 0.94,
+      "attack_prevented": {
+        "small_cell": 1.0,
+        "tracker": 1.0,
+        "tracker3": 1.0
+      },
+      "max_rank_per_session": {
+        "median": 125,
+        "max": 129
+      },
+      "check_ms": {
+        "median": 1.73,
+        "p95": 18.4
+      }
+    }
+  }
+}

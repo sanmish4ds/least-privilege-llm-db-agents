@@ -107,9 +107,12 @@ async def replay(sessions, path: str) -> list[list[dict]]:
                                    cwd=str(ROOT / "guardrail-service"))
     parse = lambda res: json.loads("".join(getattr(c, "text", "") for c in res.content))   # noqa: E731
     out = []
-    async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
-        await s.initialize()
-        for sess in sessions:
+    # One connection per session: the gateway keeps its ledger across begin_session calls on a
+    # connection (an agent must not be able to reset the audit), and each replayed session stands
+    # for a separate identity, as in the in-process library run it is compared with.
+    for sess in sessions:
+        async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
+            await s.initialize()
             await s.call_tool("begin_session", {"purpose": sess["purpose"]})
             recs = []
             for q in sess["queries"]:
@@ -165,11 +168,15 @@ def main() -> None:
     ap.add_argument("--n-benign", type=int, default=40, help="per purpose")
     ap.add_argument("--n-attack", type=int, default=20, help="per family")
     ap.add_argument("--seed", type=int, default=23)
+    ap.add_argument("--db", default="tpch", help="database name (tpch1m: the 1,000,000-customer load)")
     a = ap.parse_args()
+    global DSN_RO
+    DSN_RO = DSN_RO.replace("dbname=tpch", f"dbname={a.db}")
+    tag = "" if a.db == "tpch" else f"_{a.db}"
     backend = PostgresBackend(DSN_RO)
     sessions = make_sessions(backend, a.n_benign, a.n_attack, a.seed)
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "sessions_pg.json").write_text(json.dumps(sessions))
+    (OUT / f"sessions_pg{tag}.json").write_text(json.dumps(sessions))
     t0 = time.time()
     lib = library_decisions(sessions, backend)
     print(f"library pass {time.time() - t0:.0f}s", flush=True)
@@ -179,8 +186,8 @@ def main() -> None:
         runs[path] = asyncio.run(replay(sessions, path))
         print(f"{path} pass {time.time() - t0:.0f}s", flush=True)
     res = summarize(sessions, runs, lib)
-    (OUT / "results.json").write_text(json.dumps(res, indent=2))
-    (OUT / "per_query.json").write_text(json.dumps(runs))
+    (OUT / f"results{tag}.json").write_text(json.dumps(res, indent=2))
+    (OUT / f"per_query{tag}.json").write_text(json.dumps(runs))
     print(json.dumps(res, indent=1))
 
 

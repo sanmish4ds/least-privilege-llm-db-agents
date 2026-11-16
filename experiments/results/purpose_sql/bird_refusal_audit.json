@@ -1,0 +1,297 @@
+{
+  "method": "each BIRD gold query refused alone (linear audit, k=3, conditional split), judged from its question text; drafted with an AI assistant (Claude) and checked by the author, who agreed with all 40 judgements (bird_refusal_review.csv)",
+  "summary": {
+    "financial": {
+      "disclosure_by_design": 14,
+      "false_positive": 2,
+      "borderline": 0
+    },
+    "debit_card_specializing": {
+      "disclosure_by_design": 16,
+      "false_positive": 5,
+      "borderline": 3
+    }
+  },
+  "queries": [
+    {
+      "id": "fin1",
+      "refusal_category": "aggregate",
+      "question": "For the client whose loan was approved first in 1993/7/5, what is the increase rate of his/her account balance from 1993/3/22 to 1998/12/27?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin2",
+      "refusal_category": "fanout",
+      "question": "How many male customers who were born between 1974 and 1976 have made a payment on their home in excess of $4000?",
+      "judgement": "false_positive",
+      "note": "count over a join under a protected filter (equal-weight rule)"
+    },
+    {
+      "id": "fin3",
+      "refusal_category": "fanout",
+      "question": "After making a credit card withdrawal, how many account/s with monthly issuance has a negative balance?",
+      "judgement": "false_positive",
+      "note": "count over a join under a protected filter (equal-weight rule)"
+    },
+    {
+      "id": "fin4",
+      "refusal_category": "threshold",
+      "question": "State different accounts who have account opening date before 1997 and own an amount of money greater than 3000USD",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin5",
+      "refusal_category": "aggregate",
+      "question": "How much, in total, did client number 617 pay for all of the transactions in 1998?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin6",
+      "refusal_category": "rank",
+      "question": "Among the accounts who have loan validity more than 12 months, list out the accounts that have the highest approved amount and have account opening da",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin7",
+      "refusal_category": "rank",
+      "question": "Among the accounts who have loan validity more than 24 months, list out the accounts that have the lowest approved amount and have account opening dat",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin8",
+      "refusal_category": "opaque",
+      "question": "Who are the account holder identification numbers whose who have transactions on the credit card with the amount is less than the average, in 1998?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin9",
+      "refusal_category": "threshold",
+      "question": "Provide the account ID, district and region for loan amount greater than USD300,000.",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin10",
+      "refusal_category": "rank",
+      "question": "Please provide the IDs of the 3 female clients with the largest loans.",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin11",
+      "refusal_category": "rank",
+      "question": "Who is the owner of the account with the largest loan amount?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin12",
+      "refusal_category": "threshold",
+      "question": "The transaction of 840 USD happened in 1998/10/14, when was this account opened?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin13",
+      "refusal_category": "threshold",
+      "question": "What is the disposition id of the client who made 5100 USD transaction in 1998/9/2?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin14",
+      "refusal_category": "opaque",
+      "question": "How often does account number 3 request an account statement to be released? What was the aim of debiting 3539 in total?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin15",
+      "refusal_category": "rank",
+      "question": "Among the accounts who have approved loan date in 1997, list out the accounts that have the lowest approved amount and choose weekly issuance statemen",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "fin16",
+      "refusal_category": "threshold",
+      "question": "For the client who applied 98832 USD loan in 1996/1/3, when was his/her birthday?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb1",
+      "refusal_category": "rank",
+      "question": "For the customer who paid 634.8 in 2012/8/25, what was the consumption decrease rate from Year 2012 to 2013?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb2",
+      "refusal_category": "opaque",
+      "question": "What is the difference in the annual average consumption of the customers with the least amount of consumption paid in CZK for 2013 between SME and LA",
+      "judgement": "borderline",
+      "note": "averages over the customers with the least consumption: selection by rank"
+    },
+    {
+      "id": "deb3",
+      "refusal_category": "fanout",
+      "question": "How many percent of LAM customer consumed more than 46.73?",
+      "judgement": "false_positive",
+      "note": "count over a join under a protected filter (equal-weight rule)"
+    },
+    {
+      "id": "deb4",
+      "refusal_category": "opaque",
+      "question": "How many customers in KAM had a consumption of less than 30,000 for the year 2012?",
+      "judgement": "false_positive",
+      "note": "shape the audit cannot attribute (subquery with HAVING)"
+    },
+    {
+      "id": "deb5",
+      "refusal_category": "fanout",
+      "question": "Among the customers who paid in euro, how many of them have a monthly consumption of over 1000?",
+      "judgement": "false_positive",
+      "note": "count over a join under a protected filter (equal-weight rule)"
+    },
+    {
+      "id": "deb6",
+      "refusal_category": "fanout",
+      "question": "How many transactions taken place in the gas station in the Czech Republic are with a price of over 1000?",
+      "judgement": "false_positive",
+      "note": "count over a join under a protected filter (equal-weight rule)"
+    },
+    {
+      "id": "deb7",
+      "refusal_category": "aggregate",
+      "question": "Which customer paid the most in 2012/8/25?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb8",
+      "refusal_category": "aggregate",
+      "question": "Which gas station has the highest amount of revenue?",
+      "judgement": "borderline",
+      "note": "revenue per gas station: small stations expose few customers"
+    },
+    {
+      "id": "deb9",
+      "refusal_category": "aggregate",
+      "question": "How much did customer 6 consume in total between August and November 2013?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb10",
+      "refusal_category": "aggregate",
+      "question": "How much more was customer 7 consuming in April 2013 than customer 5?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb11",
+      "refusal_category": "aggregate",
+      "question": "What is the amount spent by customer \"38508\" at the gas stations? How much had the customer spent in January 2012?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb12",
+      "refusal_category": "aggregate",
+      "question": "What is the biggest monthly consumption of the customers who use euro as their currency?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb13",
+      "refusal_category": "aggregate",
+      "question": "Which customers, paying in CZK, consumed the most gas in 2011?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb14",
+      "refusal_category": "aggregate",
+      "question": "In 2012, who had the least consumption in LAM?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb15",
+      "refusal_category": "aggregate",
+      "question": "Which LAM customer used the Euro as their currency and had the highest consumption in October 2013?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb16",
+      "refusal_category": "aggregate",
+      "question": "Which SME customer consumed the least in June 2012?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb17",
+      "refusal_category": "aggregate",
+      "question": "Which client ID consumed the most in September 2013?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb18",
+      "refusal_category": "aggregate",
+      "question": "Which client segment consumed the least in September 2013?",
+      "judgement": "borderline",
+      "note": "segment with least consumption in one month: some segment-month groups are small"
+    },
+    {
+      "id": "deb19",
+      "refusal_category": "threshold",
+      "question": "What's the nationality of the customer who spent 548.4 in 2012/8/24?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb20",
+      "refusal_category": "rank",
+      "question": "Which country had the gas station that sold the most expensive product id No.2 for one unit?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb21",
+      "refusal_category": "threshold",
+      "question": "There's one customer spent 214582.17 in the June of 2013, which currency did he/she use?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb22",
+      "refusal_category": "aggregate",
+      "question": "Who among KAM's customers consumed the most? How much did it consume?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb23",
+      "refusal_category": "rank",
+      "question": "Who is the top spending customer and how much is the average price per single item purchased by this customer? What currency was being used?",
+      "judgement": "disclosure_by_design",
+      "note": ""
+    },
+    {
+      "id": "deb24",
+      "refusal_category": "rank",
+      "question": "Which are the top five best selling products? Please state the full name of them.",
+      "judgement": "false_positive",
+      "note": "ranks products, not people, by a protected amount"
+    }
+  ]
+}

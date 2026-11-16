@@ -1,0 +1,34 @@
+\documentclass[10pt]{letter}
+\usepackage{enumitem}\setlist{itemsep=1pt,topsep=3pt}
+\usepackage[letterpaper,margin=0.9in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage[hidelinks]{hyperref}
+\signature{Sanjay Mishra\\Corresponding author, on behalf of both authors}
+\address{Sanjay Mishra\\Independent Researcher\\Raleigh, NC, USA\\sanmish4@icloud.com\\ORCID 0009-0006-7854-996X}
+\date{November 15, 2026}
+\begin{document}
+\begin{letter}{Editor-in-Chief\\IEEE Transactions on Dependable and Secure Computing}
+\opening{Dear Editor-in-Chief,}
+
+We submit the manuscript ``Session-Level Inference Control for LLM Agents on Analytical Databases'' by Sanjay Mishra and Divya Chukkapalli for consideration as a regular paper in \emph{IEEE Transactions on Dependable and Secure Computing}.
+
+Agents built on large language models now write SQL against analytical databases, where some data, such as customer balances, may be released only in aggregate. Analytical databases enforce this one query at a time, for example with a minimum group size. The manuscript shows that this is not enough against an agent: through the aggregation controls of Snowflake and BigQuery, four differencing attacks recovered every target's exact value. It then presents a session audit, placed in a gateway in front of the agent's SQL tool, that records which individuals each answer covered and refuses a query whose answer, combined with earlier ones, would single out fewer than a set number of people. Behind the gateway every attack we ran failed, including adaptive LLM attackers and a programmatic attacker that knows the audit's rules, while LLM agents answering human-written BIRD questions lost no significant accuracy on the questions the gateway admits. The manuscript also reports where the audit costs accuracy, on longer Spider~2.0 tasks.
+
+The paper fits the journal's scope in privacy, inference control and data-system security: it carries classic query auditing to a new attack surface, LLM agents over databases, with proofs, an implementation and an evaluation on commercial systems.
+
+In line with the journal's policies:
+\begin{itemize}
+\item The manuscript is original, has not been published, and is not under review at any other journal or conference.
+\item The paper is 12 pages including references; proofs and further tables and figures are in a separate supplementary file.
+\item The use of an AI tool (Claude, Anthropic) is disclosed in the Acknowledgments, with the sections in which it was used. The authors checked all such content and take full responsibility for it.
+\item The work involves no human subjects or animals; all experiments use public benchmarks (TPC-H-shaped synthetic data, BIRD and Spider~2.0).
+\item The authors have no competing interests, and the work received no specific funding.
+\item Code, prompts and results are publicly available, as stated in the Data Availability section.
+\end{itemize}
+
+Thank you for considering our manuscript.
+
+\closing{Sincerely,}
+\end{letter}
+\end{document}

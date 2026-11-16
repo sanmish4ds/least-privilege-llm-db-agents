@@ -9,6 +9,16 @@ from __future__ import annotations
 import anthropic
 
 _client: anthropic.AsyncAnthropic | None = None
+USAGE = {"calls": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write": 0}   # token totals, for cost
+
+
+def _count(response) -> None:
+    u = response.usage
+    USAGE["calls"] += 1
+    USAGE["input"] += u.input_tokens or 0
+    USAGE["output"] += u.output_tokens or 0
+    USAGE["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
+    USAGE["cache_write"] += getattr(u, "cache_creation_input_tokens", 0) or 0
 
 
 def client() -> anthropic.AsyncAnthropic:
@@ -41,8 +51,10 @@ async def complete_messages(model: str, messages: list[dict], effort: str = "low
         model=model,
         max_tokens=16000,
         output_config={"effort": effort},
+        cache_control={"type": "ephemeral"},      # the schema and earlier turns repeat on every call
         messages=messages,
     )
+    _count(response)
     if response.stop_reason == "refusal":
         return "", True
     return "".join(b.text for b in response.content if b.type == "text"), False

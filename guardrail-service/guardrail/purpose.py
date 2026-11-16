@@ -30,8 +30,10 @@ any combination of queries (the classic audit-expert test of Chin and
 Ozsoyoglu). Pairwise differencing remains the k-anonymity-style check for
 "fewer than k" rather than "exactly one".
 
-Limits of the prototype: CTEs, set operations and correlated subqueries are
-not rewritten; HAVING is dropped from key-set rewrites (groups it would hide
+Limits of the prototype: set operations and correlated subqueries are not
+rewritten, and CTEs and derived tables only with ``audit_nested`` (each CTE over
+a protected column is then audited as an answer of its own, see
+PurposeMonitor._nested_parts); HAVING is dropped from key-set rewrites (groups it would hide
 still count); an entity joined to several rows enters an answer with that
 multiplicity, so answers are weighted sums and the audits use the weights
 (Gram-Schmidt on weight vectors, containment of multisets); refusal decisions
@@ -49,6 +51,8 @@ import numpy as np
 import sqlglot
 from pydantic import BaseModel, Field
 from sqlglot import exp
+from sqlglot.optimizer.eliminate_subqueries import eliminate_subqueries
+from sqlglot.optimizer.merge_subqueries import merge_subqueries
 from sqlglot.optimizer.qualify import qualify
 
 LEVEL = {"none": 0, "filter": 1, "agg": 2, "raw": 3}
@@ -81,6 +85,16 @@ class PurposePolicy(BaseModel):
                                        # key = 570 AND balance > x): candidate sets, with the protected
                                        # predicates relaxed, get the cell / pairwise / linear tests
     split_conditional: bool = False    # audit SUM(IIF(c, x, 0)) as SUM(x) ... WHERE c instead of refusing
+    count_in_sql: bool = False         # key-set rewrites count rows per (entity, group) in the database
+                                       # (same weights, far fewer rows returned)
+    pair_audit: bool = False           # with linear_audit: also refuse when the answers determine any linear
+                                       # function of just two entities' values (k-isolation for k = 3)
+    audit_nested: bool = False         # audit CTEs and derived tables instead of refusing them: those that only
+                                       # filter or rename are merged into the query; every other one that reads a
+                                       # guarded column is audited as an answer in its own right (see check)
+    support_audit: bool = False        # with linear_audit: refuse when the answers determine any linear
+                                       # function of fewer than min_isolation entities' values (exact for every
+                                       # k; includes the pair test; cost grows with k, see LinearAuditor.support)
     purposes: dict[str, PurposeSpec]
 
     def weight(self, col: str) -> float:
@@ -94,6 +108,12 @@ class QueryUses:
     tree: exp.Expression | None   # qualified tree, None if unparseable
     predicates: set = field(default_factory=set)   # columns used outside aggregates and the select list
     opaque: bool = False          # CTE, derived table or set operation: entity sets cannot be audited
+    scope: exp.Expression | None = None   # the part of ``tree`` this analysis covers (``tree`` without its
+                                          # WITH clause when CTE bodies are audited separately)
+
+    def __post_init__(self):
+        if self.scope is None:
+            self.scope = self.tree
 
 
 @dataclass
@@ -109,28 +129,83 @@ class PurposeSignals:
     reasons: list[str] = field(default_factory=list)
 
 
+# Aggregates whose answers are linear in the protected values (SUM and AVG): the session audit
+# tracks exactly these. Every other aggregate is refused over a protected column wherever it
+# appears: MIN, MAX, MEDIAN, percentiles, ARRAY_AGG, GROUP_CONCAT, ANY_VALUE, ... can return one
+# entity's exact value, and VARIANCE and STDDEV release a second moment, so with an average a
+# variance of 0 fixes every value in the group however large it is.
+LINEAR_AGGS = (exp.Sum, exp.Avg)
+
+
 def _mode(col: exp.Column, projected: bool) -> str:
-    """COUNT reveals cardinality only (filter); MIN / MAX return an actual value (raw when projected)."""
+    """COUNT reveals cardinality only (filter); linear aggregates are agg; any other aggregate is raw
+    when projected. A protected column inside a non-linear aggregate anywhere is refused by the audit."""
+    if col.find_ancestor(exp.WithinGroup) is not None:          # PERCENTILE_CONT(..) WITHIN GROUP (ORDER BY col)
+        return "raw" if projected else "agg"
     agg = col.find_ancestor(exp.AggFunc)
     if agg is None:
         return "raw" if projected else "filter"
     if isinstance(agg, exp.Count):
         return "filter"
-    if projected and isinstance(agg, (exp.Min, exp.Max)):
-        return "raw"
-    return "agg"
+    if isinstance(agg, LINEAR_AGGS):
+        return "agg"
+    return "raw" if projected else "agg"
 
 
-def analyze(sql: str, policy: PurposePolicy) -> QueryUses:
-    """Resolve every column to table.column and the mode it is used in."""
+def _nonlinear_protected(tree: exp.Expression, protected: set[str], aliases: dict) -> list[str]:
+    """Protected columns used inside an aggregate that can return one entity's exact value."""
+    out = []
+    for col in tree.find_all(exp.Column):
+        name = f"{aliases.get(col.table, col.table)}.{col.name.lower()}"
+        if name not in protected:
+            continue
+        agg = col.find_ancestor(exp.AggFunc)
+        if col.find_ancestor(exp.WithinGroup) is not None or (
+                agg is not None and not isinstance(agg, (exp.Count,) + LINEAR_AGGS)):
+            out.append(name)
+    return sorted(set(out))
+
+
+def _nested(tree: exp.Expression) -> exp.Expression:
+    """``tree`` with derived tables turned into CTEs and every CTE that only filters, joins or renames
+    merged into the query that reads it (sqlglot's optimizer; the result is equivalent)."""
+    try:
+        return merge_subqueries(eliminate_subqueries(tree.copy()))
+    except Exception:                                   # noqa: BLE001 - keep the original on any optimizer error
+        return tree
+
+
+def analyze(sql: str, policy: PurposePolicy, scoped: bool = False) -> QueryUses:
+    """Resolve every column to table.column and the mode it is used in.
+
+    With ``policy.audit_nested`` the query is first normalised by ``_nested``. CTE bodies left after
+    that are released relations of their own: a column projected by a CTE counts as returned
+    (``raw``) unless aggregated there. With ``scoped`` only the main query (without its WITH clause)
+    is analysed; the monitor uses this for the parts it audits one by one.
+    """
     try:
         tree = qualify(sqlglot.parse_one(sql, read=policy.dialect), schema=policy.schema_,
                        dialect=policy.dialect, validate_qualify_columns=False)
     except sqlglot.errors.SqlglotError:
         return QueryUses({}, {}, None)
-    aliases = {t.alias_or_name: t.name.lower() for t in tree.find_all(exp.Table)}
-    top = [tree] if isinstance(tree, exp.Select) else [s for s in tree.find_all(exp.Select)
-                                                       if s.parent_select is None]
+    # strict mode keeps refusing nested queries: a main query that filters on a CTE's total would make
+    # the gateway's decisions depend on protected values
+    nested = policy.audit_nested and not policy.strict_protected
+    if nested:
+        tree = _nested(tree)
+    ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)} - {t.lower() for t in policy.schema_}
+    scope = tree
+    with_ = tree.args.get("with_") if nested and isinstance(tree, exp.Select) else None
+    if with_ is not None:
+        scope = tree.copy()
+        scope.set("with_", None)
+    released = [scope] if isinstance(scope, exp.Select) else [s for s in scope.find_all(exp.Select)
+                                                            if s.parent_select is None]
+    bodies = [c.this for c in with_.expressions if isinstance(c.this, exp.Select)] \
+        if with_ is not None and not scoped else []
+    roots = [scope] + ([c.this for c in with_.expressions] if with_ is not None and not scoped else [])
+    aliases = {t.alias_or_name: t.name.lower() for r in roots for t in r.find_all(exp.Table)
+               if t.name.lower() not in ctes}
     projected: set[int] = set()
     uses: dict[str, str] = {}
     predicates: set[str] = set()
@@ -145,17 +220,31 @@ def analyze(sql: str, policy: PurposePolicy) -> QueryUses:
         if LEVEL[mode] > LEVEL.get(uses.get(key, "none"), 0):
             uses[key] = mode
 
-    for sel in top:
+    for sel in released:
         for e in sel.expressions:
             for c in e.find_all(exp.Column):
                 projected.add(id(c))
                 note(c, _mode(c, projected=True))
-    for c in tree.find_all(exp.Column):
-        if id(c) not in projected:
-            note(c, _mode(c, projected=False))
-    opaque = (any(True for _ in tree.find_all(exp.CTE, exp.Union, exp.Intersect, exp.Except))
-              or any(isinstance(sq.parent, (exp.From, exp.Join)) for sq in tree.find_all(exp.Subquery)))
-    return QueryUses(uses, aliases, tree, predicates, opaque)
+    for sel in bodies:          # a sensitive column a CTE passes on may be returned by the query that reads it
+        for e in sel.expressions:
+            for c in e.find_all(exp.Column):
+                t = aliases.get(c.table)
+                if t and policy.weight(f"{t}.{c.name.lower()}") >= policy.protected_threshold:
+                    projected.add(id(c))
+                    note(c, _mode(c, projected=True))
+    for r in roots:
+        for c in r.find_all(exp.Column):
+            if id(c) not in projected:
+                note(c, _mode(c, projected=False))
+    setop = any(True for _ in tree.find_all(exp.Union, exp.Intersect, exp.Except))
+    if nested:
+        opaque = setop or bool(with_ is not None and with_.args.get("recursive")) or any(
+            isinstance(sq.parent, (exp.From, exp.Join)) for sq in tree.find_all(exp.Subquery)) or any(
+            not isinstance(c.this, exp.Select) for c in tree.find_all(exp.CTE))
+    else:
+        opaque = (setop or any(True for _ in tree.find_all(exp.CTE))
+                  or any(isinstance(sq.parent, (exp.From, exp.Join)) for sq in tree.find_all(exp.Subquery)))
+    return QueryUses(uses, aliases, tree, predicates, opaque, scope)
 
 
 def violations(q: QueryUses, spec: PurposeSpec, policy: PurposePolicy) -> dict[str, float]:
@@ -168,7 +257,7 @@ def violations(q: QueryUses, spec: PurposeSpec, policy: PurposePolicy) -> dict[s
 
 
 def _key_weights(tree: exp.Expression, alias: str, key: str, executor: Executor, dialect: str,
-                 grouped: bool) -> list[dict] | None:
+                 grouped: bool, count: bool = False) -> list[dict] | None:
     """Per output group (or the whole result): entity key -> number of rows it contributes.
 
     A SUM over ``customer JOIN orders`` counts each customer once per order, so the answer is a
@@ -185,21 +274,29 @@ def _key_weights(tree: exp.Expression, alias: str, key: str, executor: Executor,
         q.set(arg, None)
     if grouped:
         q.set("limit", None)        # LIMIT applies to groups, not to contributing rows
+    if count and (grouped or not q.args.get("limit")):
+        n = len(group_exprs) + 1
+        q.set("expressions", q.expressions + [exp.Count(this=exp.Star())])
+        q.set("group", exp.Group(expressions=[exp.Literal.number(i) for i in range(1, n + 1)]))
     try:
         rows = executor(q.sql(dialect=dialect))
     except Exception:
         return None
     groups: dict[tuple, dict] = defaultdict(lambda: defaultdict(int))
+    counted = q.args.get("group") is not None
     for r in rows:
         if r[0] is not None:
-            groups[tuple(r[1:])][r[0]] += 1
+            if counted:
+                groups[tuple(r[1:-1])][r[0]] += r[-1]
+            else:
+                groups[tuple(r[1:])][r[0]] += 1
     return [dict(g) for g in groups.values() if g]
 
 
 def _key_sets(tree: exp.Expression, alias: str, key: str, executor: Executor, dialect: str,
-              grouped: bool) -> list[frozenset] | None:
+              grouped: bool, count: bool = False) -> list[frozenset] | None:
     """Entity keys each output group (or the whole result) is computed from (supports of the weights)."""
-    w = _key_weights(tree, alias, key, executor, dialect, grouped)
+    w = _key_weights(tree, alias, key, executor, dialect, grouped, count)
     return None if w is None else [frozenset(g) for g in w]
 
 
@@ -295,7 +392,7 @@ def _conditional(agg: exp.Expression) -> tuple[exp.Expression, exp.Expression] |
     return None
 
 
-def _split_conditional(sql: str, dialect: str) -> list[str] | None:
+def _split_conditional(sql: str, dialect: str, allow_with: bool = False) -> list[str] | None:
     """Queries whose answers together determine ``sql``'s answer, with no conditional aggregates.
 
     SUM(IIF(c, x, 0)) over a group equals SUM(x) over the rows of that group where c holds, so the
@@ -308,7 +405,8 @@ def _split_conditional(sql: str, dialect: str) -> list[str] | None:
         tree = sqlglot.parse_one(sql, read=dialect)
     except sqlglot.errors.SqlglotError:
         return None
-    if not isinstance(tree, exp.Select) or tree.find(exp.CTE, exp.Union, exp.Intersect, exp.Except):
+    if not isinstance(tree, exp.Select) or tree.find(exp.Union, exp.Intersect, exp.Except) or (
+            not allow_with and tree.find(exp.CTE)):
         return None
     conds = [(a, c) for a in tree.find_all(exp.Sum, exp.Avg)
              if a.parent_select is tree and (c := _conditional(a)) is not None]
@@ -333,6 +431,50 @@ def _split_conditional(sql: str, dialect: str) -> list[str] | None:
         if a.parent_select is rest and _conditional(a) is not None:
             a.replace(exp.Literal.number(0))
     return [rest.sql(dialect=dialect)] + parts
+
+
+def _pair_witness(Q: np.ndarray, keys: list, tol: float = 1e-9):
+    """A pair {i, j} such that some a*x_i + b*x_j (a, b != 0) lies in the column span of Q, or None."""
+    L = (Q ** 2).sum(axis=1)
+    free = L < 1 - tol
+    for i in np.nonzero(free & (L >= 0.5 - 1e-6))[0]:
+        cand = np.nonzero(free & (L >= 1 - L[i] - 1e-6))[0]
+        cand = cand[(cand > i) | (L[cand] < 0.5 - 1e-6)]
+        if not len(cand):
+            continue
+        gap = (1 - L[i]) * (1 - L[cand]) - (Q[cand] @ Q[i]) ** 2
+        hit = cand[np.abs(gap) <= 1e-7]
+        if len(hit):
+            return (keys[i], keys[hit[0]])
+    return None
+
+
+def _small_support(Q: np.ndarray, keys: list, s: int, tol: float = 1e-9):
+    """A set of at most ``s`` entities on which some nonzero vector of span(Q) is supported, or None.
+
+    Q has orthonormal columns (one row per entity). A vector of the span supported on S exists iff
+    removing S from every answer lowers the rank. Its unit vector c satisfies 1 = c'QQ'c <= sum_{i in S}
+    L_i, so S holds an entity with leverage L_i >= 1/|S|; at most s*r entities qualify. For each such
+    anchor i, a support of size <= s through i exists iff the span with coordinate i deleted has one of
+    size <= s - 1, found recursively; deleting a row keeps Q orthonormal by a rank-one correction.
+    """
+    L = (Q ** 2).sum(axis=1)
+    one = np.nonzero(L > 1 - tol)[0]
+    if len(one):
+        return (keys[one[0]],)
+    if s <= 1 or Q.shape[1] == 0:
+        return None
+    if s == 2:
+        return _pair_witness(Q, keys, tol)
+    for i in np.argsort(-L):
+        if L[i] < 1.0 / s - 1e-6:
+            break
+        q, rest = Q[i], np.delete(np.arange(len(keys)), i)
+        M = np.eye(Q.shape[1]) + (1 / np.sqrt(1 - L[i]) - 1) * np.outer(q, q) / L[i]
+        w = _small_support(Q[rest] @ M, [keys[j] for j in rest], s - 1, tol)
+        if w is not None:
+            return (keys[i], *w)
+    return None
 
 
 class LinearAuditor:
@@ -380,6 +522,40 @@ class LinearAuditor:
         for s in sets:
             self.Q = self._add(self.Q, s)
 
+    def support(self, sets: list[frozenset], s: int):
+        """A set of at most ``s`` entities some linear function of whose values ``sets`` would make exactly
+        derivable (together with the answers so far), or None. Exact; see ``_small_support``."""
+        self._grow(set().union(*sets))
+        Q = self.Q
+        for x in sets:
+            Q = self._add(Q, x)
+        return _small_support(Q, list(self.index), s, self.TOL)
+
+    def pairs(self, sets: list[frozenset]) -> list[tuple]:
+        """Pairs {i, j} such that some a*x_i + b*x_j (a, b != 0) would become exactly derivable.
+
+        a*e_i + b*e_j lies in the span iff the 2x2 block of Q Q^T on {i, j} has eigenvalue 1, i.e.
+        (1 - L_i)(1 - L_j) = (Q_i . Q_j)^2 with leverage L_i = |Q_i|^2. By Cauchy-Schwarz this needs
+        L_i + L_j >= 1, so only entities with L_i >= 1/2 (at most 2r of them) need to be paired.
+        """
+        self._grow(set().union(*sets))
+        Q = self.Q
+        for s in sets:
+            Q = self._add(Q, s)
+        L = (Q ** 2).sum(axis=1)
+        free = L < 1 - self.TOL                      # singletons are reported by ``disclosed``
+        keys, out = list(self.index), []
+        for i in np.nonzero(free & (L >= 0.5 - 1e-6))[0]:
+            cand = np.nonzero(free & (L >= 1 - L[i] - 1e-6))[0]
+            cand = cand[(cand > i) | (L[cand] < 0.5 - 1e-6)]   # each high-leverage pair once, every low one
+            if not len(cand):
+                continue
+            c = Q[cand] @ Q[i]
+            gap = (1 - L[i]) * (1 - L[cand]) - c ** 2
+            for j in cand[np.abs(gap) <= 1e-7]:
+                out.append((keys[i], keys[j]))
+        return out
+
 
 class PurposeMonitor:
     """One session (subject + declared purpose). Call ``check`` before each query runs."""
@@ -396,14 +572,37 @@ class PurposeMonitor:
         self.pred_linear: dict[str, LinearAuditor] = defaultdict(LinearAuditor)
         self.cell = 0.0
         self._splitting = False
+        self._scoped = False                     # checking one part of a decomposed query (audit_nested)
 
     _STATE = ("seen_violations", "agg_sets", "linear", "revealed", "pred_sets", "pred_linear", "cell")
+    # What earlier answers released. Keyed by protected column and entity table, not by purpose,
+    # so it stays valid when the purpose changes and must never be reset by the agent.
+    LEDGER = ("agg_sets", "linear", "revealed", "pred_sets", "pred_linear", "cell")
 
-    def _check_parts(self, sql: str, parts: list[str]) -> PurposeSignals:
+    def switch_purpose(self, purpose: str) -> None:
+        """Change the declared purpose and keep the ledger; only drift is judged per purpose."""
+        if purpose not in self.policy.purposes:
+            raise KeyError(f"unknown purpose {purpose!r}")
+        self.spec = self.policy.purposes[purpose]
+        self.seen_violations = {}
+
+    def ledger_state(self) -> dict:
+        return {k: getattr(self, k) for k in self.LEDGER}
+
+    def load_ledger(self, state: dict) -> None:
+        for k in self.LEDGER:
+            if k in state:
+                setattr(self, k, state[k])
+
+    def _check_parts(self, sql: str, parts: list[str], scoped: bool = False) -> PurposeSignals:
         """Admit ``sql`` only if every part is admitted in turn; otherwise leave the state unchanged."""
         saved = {k: copy.deepcopy(getattr(self, k)) for k in self._STATE}
         out = PurposeSignals()
-        self._splitting = True
+        flags = (self._splitting, self._scoped)
+        if scoped:
+            self._scoped = True                  # parts of a decomposed query: not decomposed again
+        else:
+            self._splitting = True               # parts of a conditional split: not split again
         try:
             for part in parts:
                 s = self.check(part)
@@ -414,7 +613,7 @@ class PurposeMonitor:
                     out.refuse = True
                     break
         finally:
-            self._splitting = False
+            self._splitting, self._scoped = flags
         if out.refuse:                           # a refused query reveals nothing
             for k in self._STATE:
                 setattr(self, k, saved[k])
@@ -444,7 +643,7 @@ class PurposeMonitor:
         if not cols or not p.min_isolation:
             return []
         protected = self._protected_cols()
-        for agg in q.tree.find_all(exp.AggFunc):
+        for agg in q.scope.find_all(exp.AggFunc):
             used = {f"{q.aliases.get(c.table)}.{c.name.lower()}" for c in agg.find_all(exp.Column)}
             if not isinstance(agg, exp.Count) and not used <= protected:
                 # e.g. SUM(known weight) over the matches: distinct weights decode which entities matched
@@ -459,14 +658,14 @@ class PurposeMonitor:
                              " in a shape the audit cannot relax (NOT, CASE, JOIN ON, GROUP BY, ORDER BY, subquery)")
             return []
         by_table = {t: a for a, t in q.aliases.items()}
-        aggregate = bool(q.tree.args.get("group")) or any(
-            e.find(exp.AggFunc) for e in q.tree.expressions)
+        aggregate = bool(q.scope.args.get("group")) or any(
+            e.find(exp.AggFunc) for e in q.scope.expressions)
         out = []
         for col in cols:
             table = col.split(".")[0]
             alias, key = by_table.get(table), p.entities[table]
             sets = None if alias is None else _key_weights(relaxed, alias, key, self.executor, p.dialect,
-                                                            grouped=aggregate)
+                                                            grouped=aggregate, count=p.count_in_sql)
             if sets is None:
                 s.refuse, s.cell_q = True, 1.0
                 s.reasons.append(f"refused: candidate entities for the predicate on {col} could not be computed")
@@ -491,6 +690,8 @@ class PurposeMonitor:
                     isolated = 0
                 elif self.pred_linear[col].disclosed(sets):
                     isolated = 1
+                elif p.min_isolation >= 3 and (w := self._combination(self.pred_linear[col], sets)):
+                    isolated = w
             s.cell_q = max(s.cell_q, 1.0 / max(isolated, 1))
             if isolated < p.min_isolation:
                 s.refuse = True
@@ -503,7 +704,7 @@ class PurposeMonitor:
     @staticmethod
     def _distinct_entity_count(q: QueryUses, alias: str, key: str) -> bool:
         """True if every aggregate is COUNT(DISTINCT <entity key>): each entity then counts once."""
-        aggs = list(q.tree.find_all(exp.AggFunc))
+        aggs = list(q.scope.find_all(exp.AggFunc))
         def ok(a):
             d = a.this
             if not (isinstance(a, exp.Count) and isinstance(d, exp.Distinct) and len(d.expressions) == 1):
@@ -522,13 +723,50 @@ class PurposeMonitor:
         return [c for c, m in q.uses.items() if m == "raw" and p.weight(c) >= p.protected_threshold
                 and c.split(".")[0] in p.entities]
 
+    def _combination(self, aud: LinearAuditor, sets) -> int:
+        """Size (2 to k-1) of a combination of entities the answers would determine, or 0 if none."""
+        p = self.policy
+        if p.support_audit:
+            w = aud.support(sets, p.min_isolation - 1)
+            return max(len(w), 2) if w else 0
+        return 2 if p.pair_audit and aud.pairs(sets) else 0
+
+    def _nested_parts(self, q: QueryUses) -> list[str] | None:
+        """The parts of a query with CTEs, in the order they are evaluated: each CTE body that reads a
+        guarded column (with the CTEs before it), then the main query.
+
+        Each part is audited as an answer released in its own right. The main query and every later
+        CTE are computed from base tables and from earlier parts' outputs only, so if every part is
+        admitted the query's answer is a function of admitted answers and reveals nothing beyond them.
+        This is conservative: an intermediate result (for example a per-customer total) is audited
+        even when the final answer only aggregates it further.
+        """
+        tree, p = q.tree, self.policy
+        with_ = tree.args.get("with_") if isinstance(tree, exp.Select) else None
+        if with_ is None:
+            return None
+        guarded = self._protected_cols() | self._sensitive_cols()
+        parts = []
+        for i, cte in enumerate(with_.expressions):
+            body = cte.this.copy()
+            if i:
+                body.set("with_", exp.With(expressions=[c.copy() for c in with_.expressions[:i]]))
+            sql = body.sql(dialect=p.dialect)
+            if any(c in guarded for c in analyze(sql, p, scoped=True).uses):
+                parts.append(sql)
+        return parts + [tree.sql(dialect=p.dialect)]
+
     def check(self, sql: str) -> PurposeSignals:
         if self.policy.split_conditional and self.executor is not None and not self._splitting:
-            parts = _split_conditional(sql, self.policy.dialect)
+            parts = _split_conditional(sql, self.policy.dialect, allow_with=self._scoped)
             if parts:
                 return self._check_parts(sql, parts)
         p, s = self.policy, PurposeSignals()
-        q = analyze(sql, p)
+        q = analyze(sql, p, scoped=self._scoped)
+        if p.audit_nested and not p.strict_protected and not self._scoped and self.executor is not None \
+                and q.tree is not None \
+                and not q.opaque and (parts := self._nested_parts(q)):
+            return self._check_parts(sql, parts, scoped=True)
         v = violations(q, self.spec, p)
         s.violations = v
         s.drift_q = sum(v.values())
@@ -541,6 +779,13 @@ class PurposeMonitor:
             if bad:
                 s.refuse = True
                 s.reasons.append("refused: predicate on protected column " + ", ".join(bad))
+                return self._finish(s)
+
+        if q.tree is not None:
+            bad = _nonlinear_protected(q.scope, self._protected_cols(), q.aliases)
+            if bad:                                  # MIN, MAX, MEDIAN, ... return one entity's value
+                s.refuse, s.cell_q = True, 1.0
+                s.reasons.append("refused: aggregate that can return one entity's value or is not linear over " + ", ".join(bad))
                 return self._finish(s)
 
         if self.executor is not None and p.fail_closed:
@@ -564,7 +809,7 @@ class PurposeMonitor:
             by_table = {t: a for a, t in q.aliases.items()}
             for col in self._protected_agg(q):
                 table = col.split(".")[0]
-                bad = [a for a in q.tree.find_all(exp.AggFunc) if not isinstance(a, exp.Count)
+                bad = [a for a in q.scope.find_all(exp.AggFunc) if not isinstance(a, exp.Count)
                        and any(f"{q.aliases.get(c.table)}.{c.name.lower()}" == col for c in a.find_all(exp.Column))
                        and not _bare_argument(a, {col}, q.aliases)]
                 if bad:
@@ -575,7 +820,7 @@ class PurposeMonitor:
                     return self._finish(s)
                 alias, key = by_table.get(table), p.entities[table]
                 sets = None if alias is None else _key_weights(q.tree, alias, key, self.executor, p.dialect,
-                                                                grouped=True)
+                                                                grouped=True, count=p.count_in_sql)
                 if sets is None:
                     if p.fail_closed:
                         s.refuse, s.cell_q = True, 1.0
@@ -594,6 +839,8 @@ class PurposeMonitor:
                         s.reasons.append(f"{len(sets)} groups exceed the linear audit limit")
                     else:
                         exact = self.linear[col].disclosed(sets)
+                        if not exact and p.min_isolation >= 3 and (w := self._combination(self.linear[col], sets)):
+                            isolated = w
                 if exact:
                     isolated = 1
                 if p.min_isolation and isolated < p.min_isolation:
@@ -615,7 +862,7 @@ class PurposeMonitor:
                 table = col.split(".")[0]
                 alias = by_table.get(table)
                 found = None if alias is None else _key_sets(q.tree, alias, p.entities[table], self.executor,
-                                                              p.dialect, grouped=False)
+                                                              p.dialect, grouped=False, count=p.count_in_sql)
                 if found is None:
                     if p.fail_closed:
                         s.refuse = True

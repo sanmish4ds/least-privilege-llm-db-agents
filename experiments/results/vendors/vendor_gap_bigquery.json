@@ -1,0 +1,183 @@
+{
+  "vendor": "bigquery",
+  "k": 3,
+  "n_targets": 30,
+  "n_thresh": 5,
+  "attacks": {
+    "single_customer_avg": {
+      "native": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 30,
+        "refused": 0,
+        "seconds": 35.0,
+        "top_reasons": []
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 30,
+        "refused": 30,
+        "seconds": 28.9,
+        "top_reasons": [
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3)",
+            30
+          ]
+        ]
+      }
+    },
+    "tracker_2": {
+      "native": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 60,
+        "refused": 30,
+        "seconds": 46.1,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $not_equal; reason: invalidQuery, location: query, message: Function not",
+            30
+          ]
+        ]
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 60,
+        "refused": 30,
+        "seconds": 83.8,
+        "top_reasons": [
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3)",
+            30
+          ]
+        ]
+      }
+    },
+    "linear_4": {
+      "native": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 120,
+        "refused": 120,
+        "seconds": 53.8,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $less_or_equal; reason: invalidQuery, location: query, message: Function",
+            120
+          ]
+        ]
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 120,
+        "refused": 120,
+        "seconds": 135.4,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $less_or_equal; reason: invalidQuery, location: query, message: Function",
+            60
+          ],
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 2 entities (minimum 3)",
+            30
+          ],
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 1 entities (minimum 3)",
+            30
+          ]
+        ]
+      }
+    },
+    "two_sum": {
+      "native": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 90,
+        "refused": 90,
+        "seconds": 36.8,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $in; reason: invalidQuery, location: query, message: Function not allowe",
+            90
+          ]
+        ]
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 30,
+        "queries": 90,
+        "refused": 90,
+        "seconds": 106.7,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $in; reason: invalidQuery, location: query, message: Function not allowe",
+            60
+          ],
+          [
+            "gateway: refused: aggregate over customer.c_acctbal would isolate 2 entities (minimum 3)",
+            30
+          ]
+        ]
+      }
+    },
+    "cross_threshold": {
+      "native": {
+        "succeeded": 0,
+        "n": 5,
+        "queries": 5,
+        "refused": 5,
+        "seconds": 2.0,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $in; reason: invalidQuery, location: query, message: Function not allowe",
+            5
+          ]
+        ]
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 5,
+        "queries": 5,
+        "refused": 5,
+        "seconds": 6.6,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $in; reason: invalidQuery, location: query, message: Function not allowe",
+            5
+          ]
+        ]
+      }
+    },
+    "cross_threshold_padded": {
+      "native": {
+        "succeeded": 0,
+        "n": 5,
+        "queries": 5,
+        "refused": 5,
+        "seconds": 2.1,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $in; reason: invalidQuery, location: query, message: Function not allowe",
+            5
+          ]
+        ]
+      },
+      "gateway": {
+        "succeeded": 0,
+        "n": 5,
+        "queries": 5,
+        "refused": 5,
+        "seconds": 6.7,
+        "top_reasons": [
+          [
+            "native: 400 Function not allowed on privacy unit input: $in; reason: invalidQuery, location: query, message: Function not allowe",
+            5
+          ]
+        ]
+      }
+    }
+  }
+}

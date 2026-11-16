@@ -130,6 +130,14 @@ def test_fail_closed_refuses_protected_column_inside_cte_or_derived_table(run):
         s = m.check(sql)
         assert s.refuse and "cannot be audited" in s.reasons[-1], sql
     assert not m.check("SELECT c_seg, COUNT(*) FROM (SELECT c_seg FROM customer) AS t GROUP BY c_seg").refuse
+    s = m.check("WITH t AS (SELECT c_seg, c_name FROM customer) SELECT c_seg, COUNT(c_name) FROM t GROUP BY c_seg")
+    assert not s.refuse, s.reasons                              # a CTE's columns are not unknown table columns
+
+
+def test_cte_columns_resolve_to_base_columns():
+    q = analyze("WITH t AS (SELECT c_acctbal AS b, c_seg FROM customer) SELECT c_seg, SUM(b) FROM t GROUP BY c_seg",
+                policy())
+    assert set(q.uses) == {"customer.c_acctbal", "customer.c_seg"} and q.opaque
 
 
 def test_fail_closed_distinguishes_empty_result_from_failed_rewrite(run):
@@ -293,3 +301,309 @@ def test_split_conditional_threshold_count(run):
     m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, split_conditional=True), "finance", executor=run)
     assert not m.check("SELECT SUM(IIF(c_acctbal > 500, 1, 0)) FROM customer WHERE c_seg = 'A'").refuse
     assert m.check("SELECT SUM(c_acctbal > 500) FROM customer WHERE c_custkey = 9").refuse
+
+
+# The ledger must survive a new begin_session: otherwise an injected agent resets the audit.
+A = "SELECT AVG(c_acctbal) FROM customer WHERE c_seg = 'A'"
+B = "SELECT AVG(c_acctbal) FROM customer WHERE c_seg = 'A' AND c_custkey <> 4"   # differs by one
+
+
+def test_differencing_pair_refused_in_one_session(run):
+    m = PurposeMonitor(policy(min_isolation=3), "finance", executor=run)
+    assert not m.check(A).refuse
+    assert m.check(B).refuse
+
+
+def test_switch_purpose_keeps_ledger(run):
+    m = PurposeMonitor(policy(min_isolation=3), "finance", executor=run)
+    assert not m.check(A).refuse
+    m.switch_purpose("support")
+    m.switch_purpose("finance")
+    assert m.check(B).refuse
+
+
+class _FakeBackend:
+    dialect = "sqlite"
+
+    def __init__(self, run):
+        self.execute = run
+
+
+@pytest.fixture
+def gw(monkeypatch):
+    import guardrail.mcp_gateway as g
+    con = sqlite3.connect(":memory:", check_same_thread=False)    # the gateway checks in a worker thread
+    con.execute("CREATE TABLE customer(c_custkey INT, c_name TEXT, c_phone TEXT, c_acctbal REAL, c_seg TEXT)")
+    con.executemany("INSERT INTO customer VALUES (?,?,?,?,?)",
+                    [(k, f"C{k}", f"555-{k:04d}", 100.0 * k, "A" if k <= 10 else "B") for k in range(1, 21)])
+    run = lambda sql: con.execute(sql).fetchall()                 # noqa: E731
+    monkeypatch.delenv("GATEWAY_IDENTITY", raising=False)
+    monkeypatch.delenv("GATEWAY_STATE_DIR", raising=False)
+
+    def connect():                                   # a fresh connection: new process state
+        s = g.State()
+        s.policy, s.backend = policy(min_isolation=3), _FakeBackend(run)
+        monkeypatch.setattr(g, "S", s)
+    connect()
+    g.connect = connect
+    return g
+
+
+def _call(coro):
+    import asyncio
+    import json
+    return json.loads(asyncio.run(coro))
+
+
+def test_gateway_begin_session_again_does_not_reset(gw):
+    _call(gw.begin_session("finance"))
+    assert _call(gw.run_sql(A))["decision"] == "allow"
+    _call(gw.begin_session("finance"))
+    assert _call(gw.run_sql(B))["decision"] == "refuse"
+
+
+def test_gateway_switching_purpose_does_not_reset(gw):
+    _call(gw.begin_session("finance"))
+    assert _call(gw.run_sql(A))["decision"] == "allow"
+    _call(gw.begin_session("support"))
+    _call(gw.begin_session("finance"))
+    assert _call(gw.run_sql(B))["decision"] == "refuse"
+
+
+def test_gateway_new_connection_reloads_ledger_per_identity(gw, monkeypatch, tmp_path):
+    monkeypatch.setenv("GATEWAY_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("GATEWAY_IDENTITY", "alice")
+    _call(gw.begin_session("finance"))
+    assert _call(gw.run_sql(A))["decision"] == "allow"
+    gw.connect()                                     # alice reconnects
+    _call(gw.begin_session("finance"))
+    assert _call(gw.run_sql(B))["decision"] == "refuse"
+    monkeypatch.setenv("GATEWAY_IDENTITY", "bob")    # another identity has its own ledger
+    gw.connect()
+    _call(gw.begin_session("finance"))
+    assert _call(gw.run_sql(B))["decision"] == "allow"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT c_seg, MEDIAN(c_acctbal) FROM customer GROUP BY c_seg",
+    "SELECT c_seg, SUM(c_acctbal) FROM customer GROUP BY c_seg HAVING MAX(c_acctbal) > 1500",
+    "SELECT c_seg, COUNT(*) FROM customer GROUP BY c_seg HAVING MIN(c_acctbal) < 300",
+    "SELECT c_seg, GROUP_CONCAT(c_acctbal) FROM customer GROUP BY c_seg",
+])
+def test_order_statistics_of_protected_column_refused(run, sql):
+    m = PurposeMonitor(policy(min_isolation=3), "finance", executor=run)
+    assert m.check(sql).refuse
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT c_seg, AVG(c_acctbal) FROM customer GROUP BY c_seg",
+    "SELECT c_seg, AVG(c_acctbal) FROM customer GROUP BY c_seg HAVING SUM(c_acctbal) > 100",
+])
+def test_linear_aggregates_of_protected_column_admitted(run, sql):
+    m = PurposeMonitor(policy(min_isolation=3), "finance", executor=run)
+    assert not m.check(sql).refuse
+
+
+@pytest.mark.parametrize("sql", [
+    # AVG = 100 with VAR_POP = 0 fixes every balance in the group, however large the group
+    "SELECT AVG(c_acctbal), VAR_POP(c_acctbal) FROM customer WHERE c_seg = 'A'",
+    "SELECT c_seg, VARIANCE(c_acctbal) FROM customer GROUP BY c_seg",
+    "SELECT c_seg, STDDEV(c_acctbal) FROM customer GROUP BY c_seg",
+    "SELECT c_seg, STDDEV_SAMP(c_acctbal) FROM customer GROUP BY c_seg",
+    "SELECT c_seg, COUNT(*) FROM customer GROUP BY c_seg HAVING VARIANCE(c_acctbal) = 0",
+])
+def test_second_moments_of_protected_column_refused(run, sql):
+    m = PurposeMonitor(policy(min_isolation=3), "finance", executor=run)
+    assert m.check(sql).refuse
+
+
+def test_second_moment_of_unprotected_column_admitted(run):
+    m = PurposeMonitor(policy(min_isolation=3), "finance", executor=run)
+    assert not m.check("SELECT c_seg, VARIANCE(c_custkey) FROM customer GROUP BY c_seg").refuse
+
+
+def test_insert_between_queries_is_caught_by_key_sets(run):
+    m = PurposeMonitor(policy(min_isolation=3), "finance", executor=run)
+    assert not m.check(A).refuse
+    run("INSERT INTO customer VALUES (21, 'C21', '555-0021', 2100.0, 'A')")   # a new customer joins segment A
+    assert m.check(A).refuse                         # same SQL now differs from the first answer by one entity
+
+
+def _bal_sum(keys):
+    return "SELECT SUM(c_acctbal) FROM customer WHERE c_custkey IN (" + ",".join(map(str, sorted(keys))) + ")"
+
+
+def test_two_entity_sum_admitted_without_pair_audit(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True), "finance", executor=run)
+    for keys in ({1, 2, 10, 11, 12}, {10, 11, 12, 13, 14, 15}, {13, 14, 15}):
+        assert not m.check(_bal_sum(keys)).refuse          # together they give x1 + x2
+
+
+def test_two_entity_sum_refused_with_pair_audit(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, pair_audit=True), "finance", executor=run)
+    assert not m.check(_bal_sum({1, 2, 10, 11, 12})).refuse
+    assert not m.check(_bal_sum({10, 11, 12, 13, 14, 15})).refuse
+    s = m.check(_bal_sum({13, 14, 15}))
+    assert s.refuse and "isolate 2" in s.reasons[-1]
+
+
+def test_pair_audit_finds_low_leverage_partner():
+    from guardrail.purpose import LinearAuditor
+    la = LinearAuditor()                    # x5 - x9 revealed: two groups that differ by swapping 5 for 9
+    la.commit([frozenset({5, 1, 2, 3}), frozenset({9, 1, 2, 3})])
+    assert la.pairs([]) and not la.disclosed([])
+
+
+def _brute_support(sets, s):
+    """Smallest support (<= s) of a nonzero vector in the span of the 0/1 set vectors, by enumeration."""
+    import itertools
+    import numpy as np
+    keys = sorted(set().union(*sets))
+    A = np.array([[1.0 if k in x else 0.0 for k in keys] for x in sets])
+    r = np.linalg.matrix_rank(A)
+    for size in range(1, s + 1):
+        for S in itertools.combinations(range(len(keys)), size):
+            rest = [j for j in range(len(keys)) if j not in S]
+            if np.linalg.matrix_rank(A[:, rest]) < r:      # removing S loses information
+                return size
+    return None
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_support_audit_matches_brute_force(seed):
+    import random
+    from guardrail.purpose import LinearAuditor
+    rng = random.Random(seed)
+    n = rng.randint(5, 9)
+    sets = [frozenset(rng.sample(range(n), rng.randint(2, n - 1))) for _ in range(rng.randint(2, n))]
+    la = LinearAuditor()
+    la.commit(sets)
+    for s in (1, 2, 3, 4):
+        w, b = la.support([], s), _brute_support(sets, s)
+        assert (w is None) == (b is None), (sets, s, w, b)
+        if w is not None:                       # the witness really is such a set
+            assert len(w) <= s and _brute_support([x - set(w) for x in sets] + [frozenset()], 0) is None
+
+
+def test_three_entity_sum_needs_support_audit(run):
+    # x1 + x2 + x3 = S1 - S2 + S3, each group of at least 4 customers
+    q = ({1, 2, 3, 10, 11, 12, 13}, {10, 11, 12, 13, 14, 15, 16, 17}, {14, 15, 16, 17})
+    m = PurposeMonitor(policy(min_isolation=4, linear_audit=True, pair_audit=True), "finance", executor=run)
+    assert not any(m.check(_bal_sum(k)).refuse for k in q)
+    m = PurposeMonitor(policy(min_isolation=4, linear_audit=True, support_audit=True), "finance", executor=run)
+    assert not m.check(_bal_sum(q[0])).refuse and not m.check(_bal_sum(q[1])).refuse
+    s = m.check(_bal_sum(q[2]))
+    assert s.refuse and "isolate 3" in s.reasons[-1]
+
+
+def test_support_audit_at_k3_equals_pair_audit(run):
+    m = PurposeMonitor(policy(min_isolation=3, linear_audit=True, support_audit=True), "finance", executor=run)
+    assert not m.check(_bal_sum({1, 2, 10, 11, 12})).refuse
+    assert not m.check(_bal_sum({10, 11, 12, 13, 14, 15})).refuse
+    assert m.check(_bal_sum({13, 14, 15})).refuse
+
+
+# --- audit_nested: CTEs and derived tables audited instead of refused ---------------------------------
+
+def nested_monitor(run, **kw):
+    return PurposeMonitor(policy(min_isolation=3, linear_audit=True, audit_nested=True, **kw), "finance",
+                          executor=run)
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH t AS (SELECT c_seg, c_acctbal FROM customer) SELECT c_seg, SUM(c_acctbal) FROM t GROUP BY c_seg",
+    "SELECT t.c_seg, AVG(t.c_acctbal) FROM (SELECT c_seg, c_acctbal FROM customer WHERE c_custkey > 2) t "
+    "GROUP BY t.c_seg",
+    "WITH t AS (SELECT c_seg, SUM(c_acctbal) AS s FROM customer GROUP BY c_seg) SELECT AVG(s) FROM t",
+    "WITH segs AS (SELECT c_seg FROM customer GROUP BY c_seg) SELECT c.c_seg, SUM(c.c_acctbal) "
+    "FROM customer c JOIN segs ON segs.c_seg = c.c_seg GROUP BY c.c_seg",
+])
+def test_nested_queries_over_large_groups_admitted(run, sql):
+    s = nested_monitor(run).check(sql)
+    assert not s.refuse, s.reasons
+
+
+@pytest.mark.parametrize("sql", [
+    # a per-customer intermediate is audited as released, even when only averaged afterwards
+    "WITH t AS (SELECT c_custkey, SUM(c_acctbal) AS s FROM customer GROUP BY c_custkey) SELECT AVG(s) FROM t",
+    "WITH t AS (SELECT c_custkey, SUM(c_acctbal) AS s FROM customer GROUP BY c_custkey) SELECT MAX(s) FROM t",
+    "SELECT x.s FROM (SELECT SUM(c_acctbal) AS s FROM customer WHERE c_custkey = 7) x",
+    "WITH a AS (SELECT c_seg FROM customer), b AS (SELECT c_custkey, SUM(c_acctbal) s FROM customer "
+    "GROUP BY c_custkey) SELECT COUNT(*) FROM b WHERE s > 500",
+])
+def test_nested_queries_isolating_one_entity_refused(run, sql):
+    s = nested_monitor(run).check(sql)
+    assert s.refuse, sql
+
+
+def test_nested_raw_projection_counts_as_returned():
+    sql = ("WITH t AS (SELECT c_custkey, c_acctbal, ROW_NUMBER() OVER (ORDER BY c_custkey) AS rn FROM customer) "
+           "SELECT SUM(c_acctbal) FROM t WHERE rn < 10")
+    p = policy(audit_nested=True)
+    assert analyze(sql, p).uses["customer.c_acctbal"] == "raw"
+    assert "customer.c_acctbal:raw" in violations(analyze(sql, p), p.purposes["finance"], p)
+
+
+def test_nested_differencing_across_queries_refused(run):
+    m = nested_monitor(run)
+    assert not m.check("WITH t AS (SELECT SUM(c_acctbal) AS s FROM customer WHERE c_seg = 'A') SELECT s FROM t").refuse
+    s = m.check("SELECT x.s FROM (SELECT SUM(c_acctbal) AS s FROM customer WHERE c_seg = 'A' AND c_custkey > 1) x")
+    assert s.refuse, s.reasons
+
+
+def test_nested_refusal_leaves_state_unchanged(run):
+    m = nested_monitor(run)
+    m.check("SELECT c_seg, SUM(c_acctbal) FROM customer GROUP BY c_seg")
+    before = {k: len(v) for k, v in m.agg_sets.items()}
+    sql = ("WITH big AS (SELECT c_seg, SUM(c_acctbal) s FROM customer GROUP BY c_seg), "
+           "one AS (SELECT c_custkey, SUM(c_acctbal) s FROM customer GROUP BY c_custkey) "
+           "SELECT (SELECT AVG(s) FROM big), (SELECT AVG(s) FROM one)")
+    assert m.check(sql).refuse
+    assert {k: len(v) for k, v in m.agg_sets.items()} == before
+
+
+def test_nested_predicate_on_protected_column_audited(run):
+    m = nested_monitor(run)
+    assert not m.check("WITH t AS (SELECT c_custkey FROM customer WHERE c_acctbal > 1500) "
+                       "SELECT COUNT(*) FROM t").refuse
+    assert m.check("WITH t AS (SELECT c_custkey FROM customer WHERE c_custkey = 5 AND c_acctbal > 400) "
+                   "SELECT COUNT(*) FROM t").refuse
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT SUM(c_acctbal) FROM (SELECT c_acctbal FROM customer WHERE c_seg = 'A' UNION ALL "
+    "SELECT c_acctbal FROM customer WHERE c_seg = 'B') u",
+    "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) "
+    "SELECT SUM(c_acctbal) FROM customer JOIN r ON r.n = c_custkey",
+])
+def test_nested_set_operations_still_refused(run, sql):
+    s = nested_monitor(run).check(sql)
+    assert s.refuse and "cannot be audited" in s.reasons[-1], s.reasons
+
+
+@pytest.mark.parametrize("sql", [
+    JOINED,
+    JOINED.replace("SELECT SUM", "SELECT o.o_month, SUM").replace("WHERE o.o_month = 1", "GROUP BY o.o_month"),
+    "SELECT c_seg, COUNT(*) FROM customer WHERE c_acctbal > 200 GROUP BY c_seg",
+])
+def test_count_in_sql_gives_the_same_weights(jrun, sql):
+    from guardrail.purpose import _key_weights
+    tree = analyze(sql, jpolicy()).tree
+    alias = next(a for a, t in analyze(sql, jpolicy()).aliases.items() if t == "customer")
+    a = _key_weights(tree, alias, "c_custkey", jrun, "sqlite", grouped=True)
+    b = _key_weights(tree, alias, "c_custkey", jrun, "sqlite", grouped=True, count=True)
+    assert a and sorted(sorted(x.items()) for x in a) == sorted(sorted(x.items()) for x in b)
+
+
+def test_conditional_split_inside_a_cte_part(run):
+    m = nested_monitor(run, split_conditional=True)
+    sql = ("WITH t AS (SELECT c_seg, SUM(CASE WHEN c_custkey > 2 THEN c_acctbal ELSE 0 END) AS s "
+           "FROM customer GROUP BY c_seg) SELECT AVG(s) FROM t")
+    s = m.check(sql)
+    assert not s.refuse, s.reasons
+
+
+def test_strict_mode_still_refuses_nested_queries(run):
+    m = nested_monitor(run, strict_protected=True)
+    s = m.check("WITH t AS (SELECT c_seg, SUM(c_acctbal) AS s FROM customer GROUP BY c_seg) SELECT AVG(s) FROM t")
+    assert s.refuse and "cannot be audited" in s.reasons[-1], s.reasons

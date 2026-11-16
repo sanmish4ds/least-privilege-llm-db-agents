@@ -39,7 +39,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dsn", default="host=localhost port=55432 user=postgres dbname=tpch")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--scale", type=float, default=1.0,
+                    help="multiply customers, orders, suppliers and parts (6.67 gives 1,000,000 customers)")
     a = ap.parse_args()
+    global N_CUST, N_ORD, N_SUPP, N_PART
+    N_CUST, N_ORD, N_SUPP, N_PART = (round(n * a.scale) for n in (N_CUST, N_ORD, N_SUPP, N_PART))
     rng = random.Random(a.seed)
     t0 = time.time()
     with psycopg.connect(a.dsn, autocommit=True) as con, con.cursor() as cur:
@@ -83,9 +87,11 @@ def main() -> None:
                            rng.choice(t.PRIORITIES)))
             if len(items) > 500_000:
                 copy(cur, "lineitem", items)
-                items = []
+                copy(cur, "orders", orders)
+                items, orders = [], []
         copy(cur, "lineitem", items)
         copy(cur, "orders", orders)
+        del parts, cust
         for stmt in ("CREATE INDEX ON orders(o_custkey)", "CREATE INDEX ON lineitem(l_orderkey)",
                      "CREATE INDEX ON customer(c_nationkey)", "CREATE INDEX ON partsupp(ps_suppkey)", "ANALYZE"):
             cur.execute(stmt)
