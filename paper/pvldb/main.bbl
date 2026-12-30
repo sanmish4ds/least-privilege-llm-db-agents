@@ -2,7 +2,7 @@
 %%% Do NOT edit. File created by BibTeX with style
 %%% ACM-Reference-Format-Journals [18-Jan-2012].
 
-\begin{thebibliography}{55}
+\begin{thebibliography}{56}
 
 %%% ====================================================================
 %%% NOTE TO THE USER: you can override these defaults by providing
@@ -105,6 +105,22 @@
 \newblock
 \newblock
 \shownote{AWS Clean Rooms User Guide, accessed November 2026.}
+
+
+\bibitem[\protect\citeauthoryear{Amsterdamer, Deutch, and Tannen}{Amsterdamer
+  et~al\mbox{.}}{2011}]%
+        {amsterdamer2011provenance}
+\bibfield{author}{\bibinfo{person}{Yael Amsterdamer}, \bibinfo{person}{Daniel
+  Deutch}, {and} \bibinfo{person}{Val Tannen}.}
+  \bibinfo{year}{2011}\natexlab{}.
+\newblock \showarticletitle{Provenance for Aggregate Queries}. In
+  \bibinfo{booktitle}{\emph{Proceedings of the Thirtieth ACM
+  SIGMOD-SIGACT-SIGART Symposium on Principles of Database Systems}}.
+  \bibinfo{pages}{153--164}.
+\newblock
+\urldef\tempurl%
+\url{https://doi.org/10.1145/1989284.1989302}
+\showDOI{\tempurl}
 
 
 \bibitem[\protect\citeauthoryear{Buneman, Khanna, and Tan}{Buneman

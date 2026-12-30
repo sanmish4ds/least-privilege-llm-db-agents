@@ -41,10 +41,17 @@ def main() -> None:
         xs = sorted(xs)
         return xs[len(xs) // 2]
 
-    chk_e = med([q["check_ms"] for q in executed])
-    exe = med([q["execute_ms"] for q in executed])
-    tr = med([q["roundtrip_ms"] - q["check_ms"] - q["execute_ms"] for q in executed])
-    rt_e = med([q["roundtrip_ms"] for q in executed])
+    chk_e_vals = [q["check_ms"] for q in executed]
+    exe_vals = [q["execute_ms"] for q in executed]
+    tr_vals = [q["roundtrip_ms"] - q["check_ms"] - q["execute_ms"] for q in executed]
+    rt_vals = [q["roundtrip_ms"] for q in executed]
+    chk_e = med(chk_e_vals)
+    exe = med(exe_vals)
+    tr = med(tr_vals)
+    rt_e = med(rt_vals)
+    chk_mean = sum(chk_e_vals) / len(chk_e_vals)
+    n_exec = len(executed)
+    n_chk_over_100 = sum(c > 100 for c in chk_e_vals)
     unit = tol["families"]["unit_ranges_n400"]
     join = tol["families"]["join_weights_1_to_50"]
     d100 = dp["runs"]["eps=100"]
@@ -77,6 +84,13 @@ def main() -> None:
         f"\\newcommand{{\\Nrevlogmax}}{{{max(checks) / 1000:.2f}}}",
         f"\\newcommand{{\\Nrevsummed}}{{{(chk_e + exe + tr):.1f}}}",
         f"\\newcommand{{\\Nrevrtexec}}{{{rt_e:.1f}}}",
+        f"\\newcommand{{\\Nrevchkexec}}{{{chk_e:.1f}}}",
+        f"\\newcommand{{\\Nrevexeexec}}{{{exe:.1f}}}",
+        f"\\newcommand{{\\Nrevtrexec}}{{{tr:.1f}}}",
+        f"\\newcommand{{\\Nrevchkmean}}{{{chk_mean:.0f}}}",
+        f"\\newcommand{{\\Nrevnexec}}{{{n_exec}}}",
+        f"\\newcommand{{\\Nrevchkover}}{{{n_chk_over_100}}}",
+        f"\\newcommand{{\\Nrevdpfive}}{{{100 * d100['benign_within_5pct_released']:.1f}}}",
         f"\\newcommand{{\\Nrevfincov}}{{{100 * bird['financial']['key_set_coverage']:.1f}}}",
         f"\\newcommand{{\\Nrevdebitcov}}{{{100 * bird['debit_card_specializing']['key_set_coverage']:.1f}}}",
         f"\\newcommand{{\\Nrevdperr}}{{{100 * d100['benign_median_rel_error_released']:.1f}}}",

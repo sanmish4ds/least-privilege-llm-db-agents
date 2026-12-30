@@ -19,7 +19,10 @@ import psycopg
 class PostgresBackend:
     dialect = "postgres"
 
-    def __init__(self, dsn: str, statement_timeout_ms: int = 30000):
+    def __init__(self, dsn: str, statement_timeout_ms: int | None = None):
+        import os
+        if statement_timeout_ms is None:
+            statement_timeout_ms = int(os.environ.get("GATEWAY_STATEMENT_TIMEOUT_MS", "30000"))
         self.con = psycopg.connect(dsn, autocommit=True)
         self.con.execute("SET default_transaction_read_only = on")
         self.con.execute(f"SET statement_timeout = {int(statement_timeout_ms)}")

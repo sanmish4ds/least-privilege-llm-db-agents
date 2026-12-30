@@ -285,39 +285,76 @@ class LinearAuditor:
 
     def __init__(self):
         self.index: dict = {}
-        self.Q = np.zeros((0, 0))
+        self._buf = np.zeros((0, 0))
+        self.rank = 0
+        self._pending: tuple | None = None
+
+    @property
+    def Q(self) -> np.ndarray:
+        return self._buf[:, :self.rank]
+
+    def _grow_buf(self, buf: np.ndarray, rows: int) -> np.ndarray:
+        if buf.shape[0] >= rows:
+            return buf
+        grown = np.zeros((rows, buf.shape[1]))
+        if buf.size:
+            grown[:buf.shape[0]] = buf
+        return grown
 
     def _grow(self, keys) -> None:
         new = [k for k in keys if k not in self.index]
         for k in new:
             self.index[k] = len(self.index)
         if new:
-            self.Q = np.vstack([self.Q, np.zeros((len(new), self.Q.shape[1]))])
+            self._buf = self._grow_buf(self._buf, len(self.index))
+            self._pending = None
 
-    def _add(self, Q: np.ndarray, keys) -> np.ndarray:
-        v = np.zeros(Q.shape[0])
+    def _ensure_rank(self, buf: np.ndarray, rank: int) -> np.ndarray:
+        if buf.shape[1] > rank:
+            return buf
+        cols = max(8, rank + 1, buf.shape[1] * 2)
+        grown = np.zeros((buf.shape[0], cols))
+        if buf.size:
+            grown[:, :buf.shape[1]] = buf
+        return grown
+
+    def _add(self, buf: np.ndarray, rank: int, keys) -> tuple[np.ndarray, int]:
+        Q = buf[:, :rank]
+        v = np.zeros(buf.shape[0])
         for k, w in _weights(keys).items():
             v[self.index[k]] = float(w)
         v /= np.linalg.norm(v) or 1.0
         for _ in range(2):                       # re-orthogonalise for stability
             v = v - Q @ (Q.T @ v)
         n = np.linalg.norm(v)
-        return np.hstack([Q, (v / n)[:, None]]) if n > 1e-7 else Q
+        if n <= 1e-7:
+            return buf, rank
+        buf = self._ensure_rank(buf, rank)
+        buf[:, rank] = v / n
+        return buf, rank + 1
 
     def disclosed(self, sets: list[frozenset]) -> list:
         """Entities whose value would become exactly derivable if ``sets`` were answered."""
         self._grow(set().union(*sets))
-        Q = self.Q
+        buf, rank = self._buf.copy(), self.rank
         for s in sets:
-            Q = self._add(Q, s)
+            buf, rank = self._add(buf, rank, s)
+        self._pending = (sets, buf, rank)
+        Q = buf[:, :rank]
         diag = (Q ** 2).sum(axis=1)
         keys = list(self.index)
         return [keys[i] for i in np.nonzero(diag > 1 - self.TOL)[0]]
 
     def commit(self, sets: list[frozenset]) -> None:
         self._grow(set().union(*sets))
+        if self._pending is not None and self._pending[0] is sets:
+            _, buf, rank = self._pending
+            self._buf, self.rank = buf, rank
+            self._pending = None
+            return
+        self._pending = None
         for s in sets:
-            self.Q = self._add(self.Q, s)
+            self._buf, self.rank = self._add(self._buf, self.rank, s)
 
 
 class ExactLinearAuditor:
