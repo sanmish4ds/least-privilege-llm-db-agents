@@ -76,6 +76,8 @@ class PurposePolicy(BaseModel):
     fail_closed: bool = True           # refuse guarded queries whose entity sets cannot be computed
     strict_protected: bool = False     # refuse predicates on protected columns: audit decisions then
                                        # depend only on non-protected data (simulatable)
+    exact_linear: bool = False         # rank test over the rationals (integer weights); the default
+                                       # remains the float Gram-Schmidt test with TOL = 1e-9
     audit_predicates: bool = True      # audit predicates on protected columns (e.g. COUNT ... WHERE
                                        # key = 570 AND balance > x): candidate sets, with the protected
                                        # predicates relaxed, get the cell / pairwise / linear tests
@@ -283,39 +285,157 @@ class LinearAuditor:
 
     def __init__(self):
         self.index: dict = {}
-        self.Q = np.zeros((0, 0))
+        self._buf = np.zeros((0, 0))
+        self.rank = 0
+        self._pending: tuple | None = None
+
+    @property
+    def Q(self) -> np.ndarray:
+        return self._buf[:, :self.rank]
+
+    def _grow_buf(self, buf: np.ndarray, rows: int) -> np.ndarray:
+        if buf.shape[0] >= rows:
+            return buf
+        grown = np.zeros((rows, buf.shape[1]))
+        if buf.size:
+            grown[:buf.shape[0]] = buf
+        return grown
 
     def _grow(self, keys) -> None:
         new = [k for k in keys if k not in self.index]
         for k in new:
             self.index[k] = len(self.index)
         if new:
-            self.Q = np.vstack([self.Q, np.zeros((len(new), self.Q.shape[1]))])
+            self._buf = self._grow_buf(self._buf, len(self.index))
+            self._pending = None
 
-    def _add(self, Q: np.ndarray, keys) -> np.ndarray:
-        v = np.zeros(Q.shape[0])
+    def _ensure_rank(self, buf: np.ndarray, rank: int) -> np.ndarray:
+        if buf.shape[1] > rank:
+            return buf
+        cols = max(8, rank + 1, buf.shape[1] * 2)
+        grown = np.zeros((buf.shape[0], cols))
+        if buf.size:
+            grown[:, :buf.shape[1]] = buf
+        return grown
+
+    def _add(self, buf: np.ndarray, rank: int, keys) -> tuple[np.ndarray, int]:
+        Q = buf[:, :rank]
+        v = np.zeros(buf.shape[0])
         for k, w in _weights(keys).items():
             v[self.index[k]] = float(w)
         v /= np.linalg.norm(v) or 1.0
         for _ in range(2):                       # re-orthogonalise for stability
             v = v - Q @ (Q.T @ v)
         n = np.linalg.norm(v)
-        return np.hstack([Q, (v / n)[:, None]]) if n > 1e-7 else Q
+        if n <= 1e-7:
+            return buf, rank
+        buf = self._ensure_rank(buf, rank)
+        buf[:, rank] = v / n
+        return buf, rank + 1
 
     def disclosed(self, sets: list[frozenset]) -> list:
         """Entities whose value would become exactly derivable if ``sets`` were answered."""
         self._grow(set().union(*sets))
-        Q = self.Q
+        buf, rank = self._buf.copy(), self.rank
         for s in sets:
-            Q = self._add(Q, s)
+            buf, rank = self._add(buf, rank, s)
+        self._pending = (sets, buf, rank)
+        Q = buf[:, :rank]
         diag = (Q ** 2).sum(axis=1)
         keys = list(self.index)
         return [keys[i] for i in np.nonzero(diag > 1 - self.TOL)[0]]
 
     def commit(self, sets: list[frozenset]) -> None:
         self._grow(set().union(*sets))
+        if self._pending is not None and self._pending[0] is sets:
+            _, buf, rank = self._pending
+            self._buf, self.rank = buf, rank
+            self._pending = None
+            return
+        self._pending = None
         for s in sets:
-            self.Q = self._add(self.Q, s)
+            self._buf, self.rank = self._add(self._buf, self.rank, s)
+
+
+class ExactLinearAuditor:
+    """Same test as ``LinearAuditor``, over the rationals, for integer weights.
+
+    Row counts are integers, so the span membership test does not need a
+    floating-point tolerance. Entity ``i`` is exactly derivable when the
+    reduced basis contains the unit vector ``e_i``. ``disclosed`` returns every
+    such entity after the new sets are added, including ones already derivable,
+    matching ``LinearAuditor``.
+    """
+
+    def __init__(self):
+        from fractions import Fraction
+        self._F = Fraction
+        self.index: dict = {}
+        self.rows: list[tuple] = []          # (pivot key, {key: Fraction}) in RREF
+
+    def _touch(self, keys) -> None:
+        for k in keys:
+            if k not in self.index:
+                self.index[k] = len(self.index)
+
+    def _vec(self, keys) -> dict:
+        F = self._F
+        return {k: F(int(w)) for k, w in _weights(keys).items() if int(w) != 0}
+
+    def _insert(self, rows: list, vec: dict) -> list:
+        v = dict(vec)
+        for pivot, row in rows:
+            coef = v.get(pivot)
+            if not coef:
+                continue
+            for k, w in row.items():
+                nv = v.get(k, 0) - coef * w
+                if nv:
+                    v[k] = nv
+                else:
+                    v.pop(k, None)
+        if not v:
+            return rows
+        pivot = min(v, key=lambda k: self.index[k])
+        scale = v[pivot]
+        v = {k: w / scale for k, w in v.items()}
+        out = []
+        for p, row in rows:
+            coef = row.get(pivot)
+            if coef:
+                row = dict(row)
+                for k, w in v.items():
+                    nv = row.get(k, 0) - coef * w
+                    if nv:
+                        row[k] = nv
+                    else:
+                        row.pop(k, None)
+            out.append((p, row))
+        out.append((pivot, v))
+        out.sort(key=lambda pr: self.index[pr[0]])
+        return out
+
+    @staticmethod
+    def _units(rows) -> list:
+        return [p for p, row in rows if len(row) == 1 and row.get(p) == 1]
+
+    def _advance(self, sets, commit: bool):
+        vecs = [self._vec(s) for s in sets]
+        vecs = [v for v in vecs if v]
+        self._touch(set().union(*vecs) if vecs else set())
+        rows = self.rows
+        for v in vecs:
+            rows = self._insert(rows, v)
+        found = self._units(rows)
+        if commit:
+            self.rows = rows
+        return found
+
+    def disclosed(self, sets: list) -> list:
+        return self._advance(sets, commit=False)
+
+    def commit(self, sets: list) -> None:
+        self._advance(sets, commit=True)
 
 
 class PurposeMonitor:
@@ -327,10 +447,11 @@ class PurposeMonitor:
         self.policy, self.spec, self.executor = policy, policy.purposes[purpose], executor
         self.seen_violations: dict[str, float] = {}
         self.agg_sets: dict[str, list[dict]] = defaultdict(list)        # entity.protected col -> weight vectors
-        self.linear: dict[str, LinearAuditor] = defaultdict(LinearAuditor)
+        aud = ExactLinearAuditor if policy.exact_linear else LinearAuditor
+        self.linear: dict = defaultdict(aud)
         self.revealed: dict[str, set] = defaultdict(set)                 # entity table -> keys
         self.pred_sets: dict[str, list[dict]] = defaultdict(list)       # candidate sets of predicate queries
-        self.pred_linear: dict[str, LinearAuditor] = defaultdict(LinearAuditor)
+        self.pred_linear: dict = defaultdict(aud)
         self.cell = 0.0
 
     def _predicate_audit(self, q: QueryUses, s: PurposeSignals) -> list[tuple[str, list[dict]]]:

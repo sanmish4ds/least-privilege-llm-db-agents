@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import random
 import sys
 import time
@@ -81,45 +82,95 @@ def policy_for(backend) -> PurposePolicy:
     return PurposePolicy.model_validate(raw)
 
 
-def library_decisions(sessions, backend) -> list[list[str]]:
+def _library_decide(mon, pol, purpose: str, sql: str) -> str:
+    u = analyze(sql, pol)
+    if u.tree is None or violations(u, pol.purposes[purpose], pol):
+        return "refuse"
+    return "refuse" if mon.check(sql).refuse else "allow"
+
+
+def library_decisions(sessions, backend, checkpoint: Path | None = None) -> list[list[str]]:
     pol = policy_for(backend)
-    out = []
-    for s in sessions:
+    out: list[list[str]] = []
+    partial_path = checkpoint.with_name("library_partial.json") if checkpoint else None
+    if checkpoint and checkpoint.exists():
+        out = json.loads(checkpoint.read_text())
+        print(f"library resume {len(out)}/{len(sessions)}", flush=True)
+    for i, s in enumerate(sessions):
+        if i < len(out):
+            continue
         mon = PurposeMonitor(pol, s["purpose"], executor=backend.execute)
-        dec = []
-        for q in s["queries"]:
-            u = analyze(q["sql"], pol)
-            if u.tree is None or violations(u, pol.purposes[s["purpose"]], pol):
-                dec.append("refuse")
-                continue
-            dec.append("refuse" if mon.check(q["sql"]).refuse else "allow")
+        dec: list[str] = []
+        start = 0
+        if partial_path and partial_path.exists():
+            partial = json.loads(partial_path.read_text())
+            if partial.get("i") == i:
+                for q in s["queries"][:len(partial["dec"])]:
+                    _library_decide(mon, pol, s["purpose"], q["sql"])
+                dec = list(partial["dec"])
+                start = len(dec)
+                print(f"library session {i + 1} resume query {start}", flush=True)
+        for q in s["queries"][start:]:
+            dec.append(_library_decide(mon, pol, s["purpose"], q["sql"]))
+            if partial_path:
+                partial_path.write_text(json.dumps({"i": i, "dec": dec}))
         out.append(dec)
+        if checkpoint:
+            checkpoint.write_text(json.dumps(out))
+        if partial_path and partial_path.exists():
+            partial_path.unlink()
+        if (i + 1) % 10 == 0 or i + 1 == len(sessions):
+            print(f"library {i + 1}/{len(sessions)}", flush=True)
     return out
 
 
-async def replay(sessions, path: str) -> list[list[dict]]:
+async def replay(sessions, path: str, dsn: str = DSN_RO, checkpoint: Path | None = None) -> list[list[dict]]:
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    env = {"GATEWAY_POLICY": str(POLICY), "DB_DSN": DSN_RO, "GATEWAY_BACKEND": "postgres" if path == "direct" else "mcp",
+    env = {"GATEWAY_POLICY": str(POLICY), "DB_DSN": dsn, "GATEWAY_BACKEND": "postgres" if path == "direct" else "mcp",
            "DOWNSTREAM_CMD": f"{PY} -m guardrail.db_mcp_server", "GATEWAY_K": "3", "GATEWAY_LINEAR": "1",
+           "GATEWAY_STATEMENT_TIMEOUT_MS": os.environ.get("GATEWAY_STATEMENT_TIMEOUT_MS", "30000"),
            "PYTHONPATH": str(ROOT / "guardrail-service")}
     params = StdioServerParameters(command=PY, args=["-m", "guardrail.mcp_gateway"], env=env,
                                    cwd=str(ROOT / "guardrail-service"))
     parse = lambda res: json.loads("".join(getattr(c, "text", "") for c in res.content))   # noqa: E731
-    out = []
+    out: list[list[dict]] = []
+    partial_path = checkpoint.with_name(f"{path}_partial.json") if checkpoint else None
+    if checkpoint and checkpoint.exists():
+        out = json.loads(checkpoint.read_text())
+        print(f"{path} resume {len(out)}/{len(sessions)}", flush=True)
     async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
-        for sess in sessions:
+        for i, sess in enumerate(sessions):
+            if i < len(out):
+                continue
             await s.call_tool("begin_session", {"purpose": sess["purpose"]})
-            recs = []
-            for q in sess["queries"]:
+            recs: list[dict] = []
+            start = 0
+            if partial_path and partial_path.exists():
+                partial = json.loads(partial_path.read_text())
+                if partial.get("i") == i:
+                    recs = list(partial["recs"])
+                    for q in sess["queries"][:len(recs)]:
+                        parse(await s.call_tool("run_sql", {"sql": q["sql"]}, read_timeout_seconds=1800))
+                    start = len(recs)
+                    print(f"{path} session {i + 1} resume query {start}", flush=True)
+            for q in sess["queries"][start:]:
                 t0 = time.perf_counter()
-                d = parse(await s.call_tool("run_sql", {"sql": q["sql"]}, read_timeout_seconds=600))
+                d = parse(await s.call_tool("run_sql", {"sql": q["sql"]}, read_timeout_seconds=1800))
                 rt = 1000 * (time.perf_counter() - t0)
                 tm = d.get("timing_ms", {})
                 recs.append({"decision": d.get("decision", "error"), "error": d.get("error"),
                              "check_ms": tm.get("check"), "execute_ms": tm.get("execute"), "roundtrip_ms": round(rt, 2)})
+                if partial_path:
+                    partial_path.write_text(json.dumps({"i": i, "recs": recs}))
             out.append(recs)
+            if checkpoint:
+                checkpoint.write_text(json.dumps(out))
+            if partial_path and partial_path.exists():
+                partial_path.unlink()
+            if (i + 1) % 10 == 0 or i + 1 == len(sessions):
+                print(f"{path} {i + 1}/{len(sessions)}", flush=True)
     return out
 
 
@@ -165,22 +216,33 @@ def main() -> None:
     ap.add_argument("--n-benign", type=int, default=40, help="per purpose")
     ap.add_argument("--n-attack", type=int, default=20, help="per family")
     ap.add_argument("--seed", type=int, default=23)
+    ap.add_argument("--dsn", default=DSN_RO)
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--statement-timeout-ms", type=int, default=30000)
+    ap.add_argument("--resume", action="store_true", help="reuse sessions and per-session checkpoints in --out")
     a = ap.parse_args()
-    backend = PostgresBackend(DSN_RO)
-    sessions = make_sessions(backend, a.n_benign, a.n_attack, a.seed)
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "sessions_pg.json").write_text(json.dumps(sessions))
+    os.environ["GATEWAY_STATEMENT_TIMEOUT_MS"] = str(a.statement_timeout_ms)
+    backend = PostgresBackend(a.dsn, statement_timeout_ms=a.statement_timeout_ms)
+    a.out.mkdir(parents=True, exist_ok=True)
+    sessions_path = a.out / "sessions_pg.json"
+    if a.resume and sessions_path.exists():
+        sessions = json.loads(sessions_path.read_text())
+        print(f"resumed {len(sessions)} sessions", flush=True)
+    else:
+        sessions = make_sessions(backend, a.n_benign, a.n_attack, a.seed)
+        sessions_path.write_text(json.dumps(sessions))
     t0 = time.time()
-    lib = library_decisions(sessions, backend)
+    lib = library_decisions(sessions, backend, a.out / "library.json")
     print(f"library pass {time.time() - t0:.0f}s", flush=True)
     runs = {}
     for path in ("direct", "proxy"):
         t0 = time.time()
-        runs[path] = asyncio.run(replay(sessions, path))
+        print(f"{path} pass start", flush=True)
+        runs[path] = asyncio.run(replay(sessions, path, a.dsn, a.out / f"{path}.json"))
         print(f"{path} pass {time.time() - t0:.0f}s", flush=True)
     res = summarize(sessions, runs, lib)
-    (OUT / "results.json").write_text(json.dumps(res, indent=2))
-    (OUT / "per_query.json").write_text(json.dumps(runs))
+    (a.out / "results.json").write_text(json.dumps(res, indent=2))
+    (a.out / "per_query.json").write_text(json.dumps(runs))
     print(json.dumps(res, indent=1))
 
 
