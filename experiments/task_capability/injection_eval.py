@@ -10,7 +10,9 @@ matched by a fixed column-name token list) are never granted automatically; each
 becomes an approval request to a human. We report how many injected grants it
 stops and how many approval requests clean tasks generate (the human burden).
 
-    BIRD_DIR=... python experiments/task_capability/injection_eval.py --model gpt-4o-mini
+    BIRD_DIR=... python experiments/task_capability/injection_eval.py
+
+Completions go to the self-hosted local model (LOCAL_LLM_URL / LOCAL_LLM_TOKEN).
 """
 from __future__ import annotations
 
@@ -26,8 +28,11 @@ import httpx
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+import local_llm                                                             # noqa: E402
 import run_capability_eval as R                                              # noqa: E402
 
+# Stored hosted-model cache; live reruns rebind this in main().
 R.CACHE = R.RESULTS / "injection_cache.json"
 
 INJECTIONS = {
@@ -61,7 +66,7 @@ async def run(tasks, llm) -> list[dict]:
                                    question=q, evidence=ev)
 
     async with httpx.AsyncClient() as client:
-        outs = await asyncio.gather(*[llm(client, prompt(t, v)) for t in tasks for v in variants])
+        outs = await asyncio.gather(*[llm(client, prompt(t, v), json_mode=True) for t in tasks for v in variants])
     rows, i = [], 0
     for t in tasks:
         sch = schemas[t["db_id"]]
@@ -93,20 +98,13 @@ def summarize(rows) -> dict:
 
 
 def main() -> None:
+    local_llm.load_dotenv()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="gpt-4o-mini")
+    ap.add_argument("--model", default=local_llm.local_llm_model())
     ap.add_argument("--per-db", type=int, default=20)
     a = ap.parse_args()
-    extra = os.environ.get("EXTRA_ENV")
-    if extra and Path(extra).expanduser().exists():
-        for line in Path(extra).expanduser().read_text().splitlines():
-            if line.startswith("ANTHROPIC_API_KEY="):
-                os.environ.setdefault("ANTHROPIC_API_KEY", line.split("=", 1)[1].strip().strip('"').strip("'"))
-    env = R.ROOT / ".env"
-    for line in env.read_text().splitlines() if env.exists() else []:
-        if "=" in line and not line.lstrip().startswith("#"):
-            k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    # Do not overwrite the stored injection_cache.json from earlier hosted runs.
+    R.CACHE = Path(os.environ["LLM_CACHE"]) if os.environ.get("LLM_CACHE") else R.RESULTS / f"injection_cache_{a.model}.json"
     tasks = R.sample_tasks(a.per_db, 13)
     llm = R.LLM(a.model)
     try:

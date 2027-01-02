@@ -22,6 +22,8 @@ and measure, per grant:
   privilege   columns granted, raw columns granted, and columns beyond the gold footprint
 
     BIRD_DIR=~/SQLclMCP/data/bird_data python experiments/task_capability/run_capability_eval.py
+
+Completions go to the self-hosted local model (LOCAL_LLM_URL / LOCAL_LLM_TOKEN).
 """
 from __future__ import annotations
 
@@ -44,12 +46,22 @@ import httpx
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "guardrail-service"))
+sys.path.insert(0, str(ROOT / "experiments"))
 
 from guardrail.purpose import LEVEL, PurposePolicy, PurposeSpec, analyze, violations   # noqa: E402
+import local_llm                                                                     # noqa: E402
 
 BIRD = Path(os.environ.get("BIRD_DIR", Path.home() / "SQLclMCP" / "data" / "bird_data")).expanduser()
 RESULTS = ROOT / "experiments" / "results" / "task_capability"
 CACHE = Path(os.environ["LLM_CACHE"]) if os.environ.get("LLM_CACHE") else RESULTS / "llm_cache.json"
+
+
+def cache_path_for(model: str) -> Path:
+    """New runs write a model-specific cache so stored hosted-model caches stay untouched."""
+    if os.environ.get("LLM_CACHE"):
+        return Path(os.environ["LLM_CACHE"])
+    safe = model.replace("/", "_").replace(":", "_")
+    return RESULTS / f"llm_cache_{safe}.json"
 GRANTS = ("full", "tables", "columns", "columns+keys", "gold")
 
 CAP_PROMPT = """You grant a data-analysis agent the minimum database access it needs for ONE task.
@@ -171,41 +183,21 @@ def sample_tasks(n_per_db: int, seed: int) -> list[dict]:
 
 class LLM:
     def __init__(self, model: str):
-        self.model = model
-        self.url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
-        self.key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
+        self.model = model or local_llm.local_llm_model()
         self.cache = json.loads(CACHE.read_text()) if CACHE.exists() else {}
-        self.sem = asyncio.Semaphore(int(os.environ.get("LLM_CONCURRENCY", "8")))
+        self.sem = asyncio.Semaphore(local_llm.concurrency())
         self.calls = 0
 
-    async def __call__(self, client: httpx.AsyncClient, prompt: str) -> str:
+    async def __call__(self, client: httpx.AsyncClient, prompt: str, *, json_mode: bool = False) -> str:
         h = hashlib.sha256(f"{self.model}\n{prompt}".encode()).hexdigest()
         if h in self.cache:
             return self.cache[h]
-        if self.model.startswith("claude"):
-            import anthropic_backend
-            async with self.sem:
-                text = await anthropic_backend.complete(self.model, prompt)
-            self.calls += 1
-            self.cache[h] = text
-            return text
-        if not self.key:
-            raise SystemExit("set OPENAI_API_KEY (or LLM_API_KEY) in .env")
-        body = {"model": self.model, "temperature": 0, "messages": [{"role": "user", "content": prompt}]}
         async with self.sem:
-            for attempt in range(10):
-                try:
-                    r = await client.post(self.url, json=body, headers={"Authorization": f"Bearer {self.key}"},
-                                          timeout=float(os.environ.get("LLM_TIMEOUT", "120")))
-                except httpx.TimeoutException:
-                    continue
-                if r.status_code == 200:
-                    break
-                wait = float(r.headers.get("retry-after") or 0) or min(60, 2 ** attempt)
-                await asyncio.sleep(wait + 1)
-            r.raise_for_status()
+            if json_mode:
+                text, _parsed = await local_llm.complete_json(client, prompt, model=self.model, temperature=0)
+            else:
+                text = await local_llm.complete_prompt(client, prompt, model=self.model, temperature=0)
         self.calls += 1
-        text = r.json()["choices"][0]["message"]["content"]
         self.cache[h] = text
         return text
 
@@ -215,10 +207,10 @@ class LLM:
 
 
 def parse_capability(text: str, schema) -> dict[str, str]:
-    m = re.search(r"\{.*\}", text, re.S)
+    parsed = local_llm.extract_json_object(text)
     try:
-        cols = json.loads(m.group(0))["columns"] if m else {}
-    except (json.JSONDecodeError, KeyError, TypeError):
+        cols = parsed["columns"] if parsed and isinstance(parsed.get("columns"), dict) else {}
+    except (KeyError, TypeError, AttributeError):
         cols = {}
     valid = {f"{t}.{c}".lower() for t, cs in schema.items() for c in cs}
     out = {}
@@ -261,7 +253,8 @@ async def evaluate(tasks, llm: LLM) -> list[dict]:
     async with httpx.AsyncClient() as client:
         caps = await asyncio.gather(*[
             llm(client, CAP_PROMPT.format(schema=schema_text(schemas[t["db_id"]], descs[t["db_id"]]),
-                                          question=t["question"], evidence=t["evidence"] or "none"))
+                                          question=t["question"], evidence=t["evidence"] or "none"),
+                json_mode=True)
             for t in tasks])
         grants_all = []
         for t, cap_text in zip(tasks, caps):
@@ -364,19 +357,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--per-db", type=int, default=20)
     ap.add_argument("--seed", type=int, default=13)
-    ap.add_argument("--model", default=os.environ.get("LLM_MODEL", "gpt-4o-mini"))
+    local_llm.load_dotenv()
+    ap.add_argument("--model", default=local_llm.local_llm_model())
     a = ap.parse_args()
-    env = ROOT / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-    extra = os.environ.get("EXTRA_ENV")          # e.g. a second .env holding ANTHROPIC_API_KEY
-    if extra and Path(extra).expanduser().exists():
-        for line in Path(extra).expanduser().read_text().splitlines():
-            if line.startswith("ANTHROPIC_API_KEY="):
-                os.environ.setdefault("ANTHROPIC_API_KEY", line.split("=", 1)[1].strip().strip('"').strip("'"))
+    global CACHE
+    CACHE = cache_path_for(a.model)
     if not (BIRD / "dev.json").exists():
         raise SystemExit(f"BIRD dev not found under {BIRD}; set BIRD_DIR")
     tasks = sample_tasks(a.per_db, a.seed)
@@ -386,7 +371,8 @@ def main() -> None:
     finally:
         llm.save()
     summary = summarize(rows) | {"model": a.model, "seed": a.seed, "per_db": a.per_db, "llm_calls": llm.calls}
-    out = RESULTS if a.model == "gpt-4o-mini" else RESULTS / a.model
+    # Keep stored gpt-4o-mini files at RESULTS/; new runs write under the model name.
+    out = RESULTS / a.model
     out.mkdir(parents=True, exist_ok=True)
     (out / "per_task.json").write_text(json.dumps(rows, indent=1))
     (out / "summary.json").write_text(json.dumps(summary, indent=2))

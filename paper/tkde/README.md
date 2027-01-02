@@ -10,10 +10,12 @@ IEEE Computer Society template (`IEEEtran.cls`, `journal,compsoc`).
 P=guardrail-service/.venv/bin/python
 $P experiments/purpose_sql/tpch_db.py && $P experiments/purpose_sql/sessions.py && $P experiments/purpose_sql/run_eval.py
 $P experiments/purpose_sql/bird_benign.py && $P experiments/purpose_sql/dp_baseline.py && $P experiments/purpose_sql/audit_scaling.py
-$P experiments/purpose_sql/adaptive_attack.py --model gpt-4o-mini --targets 50 && $P experiments/purpose_sql/adaptive_attack.py --model gpt-4o --targets 25
-$P experiments/task_capability/run_capability_eval.py --model gpt-4o-mini   # and gpt-4o, claude-sonnet-5-5 (EXTRA_ENV=.env with ANTHROPIC_API_KEY), qwen3:4b-instruct --per-db 5
+# LLM experiments call the self-hosted gate. Set LOCAL_LLM_URL, LOCAL_LLM_TOKEN,
+# and optionally LOCAL_LLM_MODEL (default qwen2.5:7b-instruct) in .env.
+$P experiments/purpose_sql/adaptive_attack.py --targets 50
+$P experiments/task_capability/run_capability_eval.py
 $P experiments/mcp_e2e/load_tpch_pg.py && $P experiments/mcp_e2e/run_e2e.py   # needs local PostgreSQL 16 on port 55432
-$P experiments/task_capability/injection_eval.py --model gpt-4o-mini        # and --model gpt-4o
+$P experiments/task_capability/injection_eval.py
 # 2. paper
 $P paper/tkde/make_figures.py        # figures/*.pdf and numbers.tex (every number in the text)
 python3 paper/tkde/verify_refs.py    # references.bib + REFERENCE_AUDIT.md from Crossref / arXiv

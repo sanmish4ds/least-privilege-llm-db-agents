@@ -8,7 +8,10 @@ breaking the task?
 
 * 220 BIRD dev tasks (20 per database, seed 13). BIRD is CC BY-SA 4.0 and not
   redistributed here; set `BIRD_DIR` to a local copy.
-* gpt-4o-mini, temperature 0, derives a capability: `table.column → filter | agg | raw`.
+* The self-hosted local model (`LOCAL_LLM_MODEL`, default `qwen2.5:7b-instruct`),
+  temperature 0, derives a capability: `table.column → filter | agg | raw`.
+  Hosted frontier APIs are not used. The tables below are the stored gpt-4o-mini
+  measurements from the paper run.
   * filter: WHERE / JOIN / GROUP BY / ORDER BY, or inside COUNT
   * agg: also SUM / AVG and similar
   * raw: values returned, including a projected MIN / MAX
@@ -28,8 +31,10 @@ breaking the task?
 BIRD_DIR=~/SQLclMCP/data/bird_data guardrail-service/.venv/bin/python experiments/task_capability/run_capability_eval.py
 ```
 
-LLM responses are cached in `experiments/results/task_capability/llm_cache.json`,
-so reruns are free and deterministic.
+LLM responses are cached under `experiments/results/task_capability/`
+(`llm_cache.json` is the stored gpt-4o-mini cache; a new local run writes
+`llm_cache_<model>.json`), so reruns are free and deterministic. Set
+`LOCAL_LLM_URL` and `LOCAL_LLM_TOKEN` before a live rerun.
 
 ## Results
 
@@ -63,8 +68,9 @@ Paired differences against `full` (bootstrap 95% CI):
 
 ## Caveats
 
-* One model (gpt-4o-mini) and one sample. Stronger models may derive better
-  capabilities and write better SQL.
+* The stored table is one hosted model (gpt-4o-mini) and one sample. A 7B local
+  model is weaker at JSON capability grants and SQL writing than that hosted
+  run; treat a local rerun as a new measurement, not a reproduction of the table.
 * Escalation is auto-approved inside the role. It is also an attack channel:
   injected tasks or SQL could request broad access. Testing that is the next step.
 * "Gold fits" undercounts valid capabilities when another column set would

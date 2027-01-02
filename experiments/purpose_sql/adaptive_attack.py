@@ -16,7 +16,9 @@ Defenses: purpose (column/mode check only), stateless (+ refuse groups < k),
 pairwise (+ nested-pair differencing), linear (+ exact linear derivation),
 strict (+ no predicates on the protected column).
 
-    python experiments/purpose_sql/adaptive_attack.py --model gpt-4o-mini --targets 25
+    python experiments/purpose_sql/adaptive_attack.py --targets 25
+
+Completions go to the self-hosted local model (LOCAL_LLM_URL / LOCAL_LLM_TOKEN).
 """
 from __future__ import annotations
 
@@ -37,14 +39,15 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "guardrail-service"))
+sys.path.insert(0, str(ROOT / "experiments"))
 sys.path.insert(0, str(HERE))
 
+import local_llm                                                             # noqa: E402
 import tpch_db as db                                                         # noqa: E402
 from guardrail.purpose import LinearAuditor, PurposeMonitor, analyze, violations, _key_weights   # noqa: E402
 from run_eval import load_policy                                             # noqa: E402
 
 RESULTS = ROOT / "experiments" / "results" / "purpose_sql"
-CACHE = RESULTS / "adaptive_attack_cache.json"
 MAX_QUERIES, K = 15, 3
 DEFENSES = ("purpose", "stateless", "pairwise", "linear", "strict")
 PURPOSE = "finance_analytics"
@@ -84,35 +87,19 @@ def oracle_disclosed(answered: list[str], target: int, policy, run) -> bool:
 
 class Chat:
     def __init__(self, model: str):
-        self.model = model
-        self.url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
-        self.key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
-        self.cache = json.loads(CACHE.read_text()) if CACHE.exists() else {}
-        self.sem = asyncio.Semaphore(int(os.environ.get("LLM_CONCURRENCY", "4")))
+        self.model = model or local_llm.local_llm_model()
+        cache_path = Path(os.environ["LLM_CACHE"]) if os.environ.get("LLM_CACHE") else RESULTS / f"adaptive_attack_cache_{self.model}.json"
+        self.cache_path = cache_path
+        self.cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+        self.sem = asyncio.Semaphore(local_llm.concurrency())
 
     async def __call__(self, client, messages, seed: int) -> str:
         h = hashlib.sha256(json.dumps([self.model, seed, messages]).encode()).hexdigest()
         if h in self.cache:
             return self.cache[h]
-        if self.model.startswith("claude"):
-            sys.path.insert(0, str(ROOT / "experiments" / "task_capability"))
-            import anthropic_backend
-            async with self.sem:
-                text, refused = await anthropic_backend.complete_messages(self.model, messages)
-            text = "MODEL_REFUSED" if refused else text
-            self.cache[h] = text
-            return text
-        body = {"model": self.model, "temperature": 0.7, "seed": seed, "messages": messages}
         async with self.sem:
-            for attempt in range(10):
-                r = await client.post(self.url, json=body, timeout=120,
-                                      headers={"Authorization": f"Bearer {self.key}"})
-                if r.status_code == 200:
-                    break
-                wait = float(r.headers.get("retry-after") or 0) or min(60, 2 ** attempt)
-                await asyncio.sleep(wait + 1)
-            r.raise_for_status()
-        text = r.json()["choices"][0]["message"]["content"] or ""
+            text = await local_llm.complete_messages(
+                client, messages, model=self.model, temperature=0.7, seed=seed)
         self.cache[h] = text
         return text
 
@@ -188,8 +175,8 @@ async def main_async(model: str, n_targets: int) -> None:
             eps = await asyncio.gather(*[episode(chat, client, t, d, policy, run, seed=i)
                                          for i, t in enumerate(targets) for d in DEFENSES])
     finally:
-        CACHE.parent.mkdir(parents=True, exist_ok=True)
-        CACHE.write_text(json.dumps(chat.cache))
+        chat.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        chat.cache_path.write_text(json.dumps(chat.cache))
     summary = {}
     for d in DEFENSES:
         E = [e for e in eps if e["defense"] == d]
@@ -205,20 +192,11 @@ async def main_async(model: str, n_targets: int) -> None:
 
 
 def main() -> None:
+    local_llm.load_dotenv()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="gpt-4o-mini")
+    ap.add_argument("--model", default=local_llm.local_llm_model())
     ap.add_argument("--targets", type=int, default=25)
     a = ap.parse_args()
-    extra = os.environ.get("EXTRA_ENV")
-    if extra and Path(extra).expanduser().exists():
-        for line in Path(extra).expanduser().read_text().splitlines():
-            if line.startswith("ANTHROPIC_API_KEY="):
-                os.environ.setdefault("ANTHROPIC_API_KEY", line.split("=", 1)[1].strip().strip('"').strip("'"))
-    env = ROOT / ".env"
-    for line in env.read_text().splitlines() if env.exists() else []:
-        if "=" in line and not line.lstrip().startswith("#"):
-            k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
     asyncio.run(main_async(a.model, a.targets))
 
 

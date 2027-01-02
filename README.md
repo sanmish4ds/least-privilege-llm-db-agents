@@ -25,9 +25,14 @@ cd guardrail-service && uv venv .venv && uv pip install --python .venv/bin/pytho
 
 ```bash
 P=guardrail-service/.venv/bin/python
-$P -m pytest -q guardrail-service/tests
+$P -m pytest -q
 $P experiments/purpose_sql/run_eval.py && $P experiments/purpose_sql/bird_benign.py
 $P paper/tkde/make_figures.py && (cd paper/tkde && latexmk -pdf main.tex)
 ```
 
-API keys for LLM reruns go in `.env` (not committed). See `paper/tkde/README.md` for the full run list.
+LLM reruns use the self-hosted model. Copy `.env.example` to `.env` (not committed) and set
+`LOCAL_LLM_URL`, `LOCAL_LLM_TOKEN`, and optionally `LOCAL_LLM_MODEL` (default
+`qwen2.5:7b-instruct`). Completions go to `POST {LOCAL_LLM_URL}/v1/chat/completions`
+with `Authorization: Bearer <LOCAL_LLM_TOKEN>`. There is no hosted frontier fallback.
+See `paper/tkde/README.md` for the full run list. The stored result files under
+`experiments/results/` are the historical hosted-model measurements used by the paper.
